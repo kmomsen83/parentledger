@@ -53,6 +53,10 @@ class CaseEvent {
       type == 'message' ||
       type == 'message_sent';
 
+  bool get isDocumentLike =>
+      type == 'document' ||
+      title.toLowerCase() == 'document';
+
   /// From `cases/{caseId}/timeline/{eventId}` overlay (merged into [metadata]).
   bool get isEvidence => metadata['isEvidence'] == true;
 

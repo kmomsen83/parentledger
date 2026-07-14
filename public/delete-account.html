@@ -1,27 +1,92 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
 <head>
-<title>Delete Account - ParentLedger</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Delete account — ParentLedger</title>
+  <meta name="description" content="Request deletion of your ParentLedger account and associated data." />
+  <meta name="theme-color" content="#1f4f9e" />
+  <link rel="canonical" href="https://parentledger.org/delete-account.html" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
-<body style="font-family: Arial; max-width: 800px; margin: auto; padding: 20px;">
-<h1>Delete Your Account</h1>
+<body>
+  <header class="nav" role="banner">
+    <div class="container nav__inner">
+      <a class="nav__brand" href="/">
+        <span class="nav__brand-mark" aria-hidden="true">PL</span>
+        ParentLedger
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="/#features">Features</a>
+        <a href="/#pricing">Pricing</a>
+        <a href="/legal/privacy">Privacy</a>
+      </nav>
+    </div>
+  </header>
 
-<p>You can request deletion of your ParentLedger account and associated data.</p>
+  <main class="legal">
+    <div class="legal__inner">
+      <a class="legal__back" href="/">&larr; Back to ParentLedger</a>
+      <h1>Delete your account</h1>
+      <p>
+        You can request deletion of your ParentLedger account and the
+        associated data. The fastest path is from inside the app:
+        <strong>Settings &rarr; Privacy &amp; security &rarr; Delete account</strong>.
+      </p>
 
-<h2>How to request deletion</h2>
-<ul>
-<li>Email us at: support@parentledgerinfo.com</li>
-<li>Include your phone number used to sign up</li>
-<li>We will process your request within 7 days</li>
-</ul>
+      <h2>Email request</h2>
+      <p>If you can’t access the app, email us instead:</p>
+      <ul>
+        <li>Email: <a href="mailto:support@parentledger.org?subject=Delete%20my%20ParentLedger%20account">support@parentledger.org</a></li>
+        <li>Include the phone number you used to sign up.</li>
+        <li>We process deletion requests within 7 days.</li>
+      </ul>
 
-<h2>What gets deleted</h2>
-<ul>
-<li>Your account information</li>
-<li>All associated child and case data</li>
-</ul>
+      <h2>What gets deleted</h2>
+      <ul>
+        <li>Your account profile and authentication data.</li>
+        <li>Your messages, schedules, expenses, exchanges, and uploaded documents within your case.</li>
+        <li>Push-notification tokens tied to your account.</li>
+      </ul>
 
-<h2>Data retention</h2>
-<p>Some data may be retained if required for legal or compliance purposes.</p>
+      <h2>Data retention</h2>
+      <p>
+        Some data may be retained for legal, security, or compliance
+        purposes (for example, anonymized logs and billing records required
+        by app stores). Shared content posted by other participants in a
+        case stays under their control.
+      </p>
 
+      <h2>Contact</h2>
+      <p>
+        Questions about deletion? Email
+        <a href="mailto:support@parentledger.org">support@parentledger.org</a>.
+      </p>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer__bottom">
+        <span>&copy; <span data-year>2026</span> ParentLedger. All rights reserved.</span>
+        <span>
+          <a href="/legal/terms">Terms</a>
+          &middot;
+          <a href="/legal/privacy">Privacy</a>
+          &middot;
+          <a href="mailto:support@parentledger.org">support@parentledger.org</a>
+        </span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/main.js" defer></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -25,6 +26,13 @@ import 'ui/onboarding/attorney_onboarding_screen.dart';
 import 'services/invite_link_service.dart';
 import 'services/invite_service.dart';
 import 'startup_diag.dart';
+import 'ui/web/web_attorney_portal.dart';
+import 'ui/web/web_layout.dart';
+import 'ui/web/web_onboarding_frame.dart';
+import 'ui/web/web_parent_portal.dart';
+import 'ui/web/web_landing_gate.dart';
+import 'ui/web/web_coparent_download_gate.dart';
+import 'ui/web/web_sign_in_page.dart';
 
 /// Maps [CaseContext] + invite deep-link state to the correct screen.
 /// Does not subscribe to Firestore or RevenueCat; [CaseContext] owns that.
@@ -131,11 +139,25 @@ class _AppRouterState extends State<AppRouter> {
         InviteLinkService.pendingInviteId.value != null;
 
     if (!session.isSignedIn) {
+      if (kIsWeb) {
+        if (hasPendingInvite || webSignInRequested()) {
+          return const WebSignInPage();
+        }
+        return const WebLandingRedirect();
+      }
       return GuestOnboardingGate(hasPendingInvite: hasPendingInvite);
     }
 
     final step = session.onboardingStep;
     final userDocExists = session.userDocExists;
+
+    // Co-parent setup and invite acceptance are app-only; web is for returning users.
+    if (kIsWeb &&
+        session.isSignedIn &&
+        !session.isAttorney &&
+        !OnboardingSession.parentMayUseWeb(session)) {
+      return WebCoparentDownloadGate(hasPendingInvite: hasPendingInvite);
+    }
 
     if (_activeInviteToken == null &&
         (_pendingInviteToken != null ||
@@ -179,49 +201,61 @@ class _AppRouterState extends State<AppRouter> {
       return AcceptInviteScreen(inviteId: pendingLegacyId);
     }
 
-    // --- Attorney path first (never parent picker, custody, or RevenueCat paywall) ---
+    /// After invite intake, require in-app legal consent before role onboarding.
+    if (step == OnboardingSteps.termsPending) {
+      return webOnboardingFrame(context, const TermsScreen());
+    }
+
+    // --- Attorney path (after [termsPending] handled above) ---
     if (session.isAttorney) {
       if (OnboardingSession.attorneyShowsSetupWizard(session)) {
-        return const AttorneyOnboardingScreen();
+        return webOnboardingFrame(context, const AttorneyOnboardingScreen());
+      }
+      if (useWebPortalLayout(context)) {
+        return const WebAttorneyPortal();
       }
       return const AttorneyDashboardScreen();
     }
 
     if (OnboardingSession.stepNeedsRoleSelection(step)) {
-      return const AccountTypeScreen();
+      return webOnboardingFrame(context, const AccountTypeScreen());
     }
 
     // --- Parent path ---
     switch (step) {
       case OnboardingSteps.inviteContext:
-        return const InviteContextScreen();
+        return webOnboardingFrame(context, const InviteContextScreen());
 
       case OnboardingSteps.newUser:
-        return const SignupScreen();
-
-      case OnboardingSteps.termsPending:
-        return const TermsScreen();
+        return webOnboardingFrame(context, const SignupScreen());
 
       case OnboardingSteps.profileComplete:
-        return const WorkspaceCoparentSetupScreen();
+        return webOnboardingFrame(context, const WorkspaceCoparentSetupScreen());
 
       case OnboardingSteps.coparentInvited:
-        return const ChildrenListScreen();
+        return webOnboardingFrame(context, const ChildrenListScreen());
 
       case OnboardingSteps.childrenAdded:
         return session.hasFullAccess
-            ? const DashboardScreen()
-            : const PaywallScreen();
+            ? _parentHome(context)
+            : webOnboardingFrame(context, const PaywallScreen());
 
       case OnboardingSteps.subscribed:
       case OnboardingSteps.onboardingComplete:
-        return const DashboardScreen();
+        return _parentHome(context);
 
       default:
         if (!userDocExists) {
-          return const SignupScreen();
+          return webOnboardingFrame(context, const SignupScreen());
         }
-        return const DashboardScreen();
+        return _parentHome(context);
     }
+  }
+
+  Widget _parentHome(BuildContext context) {
+    if (useWebPortalLayout(context)) {
+      return const WebParentPortal();
+    }
+    return const DashboardScreen();
   }
 }

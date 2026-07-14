@@ -12,6 +12,9 @@ class ChildModel {
   final String? medicalNotes;
   final String? photoUrl;
 
+  /// Shared family portrait URL (all case members). Preferred over [photoUrl].
+  final String? childPhotoUrl;
+
   /// Private uploader-only photos (Firestore `users/{uid}/childPrivate/{id}`) — not on shared case doc.
   final List<String> childPhotoUrls;
 
@@ -33,6 +36,7 @@ class ChildModel {
     this.activities,
     this.medicalNotes,
     this.photoUrl,
+    this.childPhotoUrl,
     this.childPhotoUrls = const [],
     this.uploadedByUid,
     this.createdAt,
@@ -56,6 +60,7 @@ class ChildModel {
       activities: _activitiesField(data["activities"]),
       medicalNotes: _stringField(data["medicalNotes"]),
       photoUrl: data["photoUrl"],
+      childPhotoUrl: _stringField(data["childPhotoUrl"]),
       childPhotoUrls: _stringListField(data["childPhotoUrls"]),
       uploadedByUid: _stringField(data["uploadedByUid"]),
       createdAt: _parseDate(data["createdAt"]),
@@ -79,6 +84,7 @@ class ChildModel {
       activities: _activitiesField(data["activities"]),
       medicalNotes: _stringField(data["medicalNotes"]),
       photoUrl: data["photoUrl"],
+      childPhotoUrl: _stringField(data["childPhotoUrl"]),
       childPhotoUrls: _stringListField(data["childPhotoUrls"]),
       uploadedByUid: _stringField(data["uploadedByUid"]),
       createdAt: _parseDate(data["createdAt"]),
@@ -157,8 +163,20 @@ class ChildModel {
     return (parts.first[0] + parts.last[0]).toUpperCase();
   }
 
-  /// 🔥 HAS PHOTO
-  bool get hasPhoto => photoUrl != null && photoUrl!.isNotEmpty;
+  /// Network URL shown for this child across the app (shared doc, then legacy [photoUrl]).
+  String? get sharedFamilyPhotoUrl {
+    final c = childPhotoUrl?.trim();
+    if (c != null && c.isNotEmpty) return c;
+    final p = photoUrl?.trim();
+    if (p != null && p.isNotEmpty) return p;
+    return null;
+  }
+
+  /// 🔥 HAS PHOTO (shared or legacy field)
+  bool get hasPhoto {
+    final u = sharedFamilyPhotoUrl;
+    return u != null && u.isNotEmpty;
+  }
 
   /// 🔥 TO FIRESTORE
   Map<String, dynamic> toMap() {
@@ -181,6 +199,7 @@ class ChildModel {
     if (activities != null) map["activities"] = activities;
     if (medicalNotes != null) map["medicalNotes"] = medicalNotes;
     if (photoUrl != null) map["photoUrl"] = photoUrl;
+    if (childPhotoUrl != null) map["childPhotoUrl"] = childPhotoUrl;
 
     return map;
   }
@@ -195,6 +214,7 @@ class ChildModel {
     String? activities,
     String? medicalNotes,
     String? photoUrl,
+    String? childPhotoUrl,
     List<String>? childPhotoUrls,
     String? uploadedByUid,
     DateTime? createdAt,
@@ -210,6 +230,7 @@ class ChildModel {
       activities: activities ?? this.activities,
       medicalNotes: medicalNotes ?? this.medicalNotes,
       photoUrl: photoUrl ?? this.photoUrl,
+      childPhotoUrl: childPhotoUrl ?? this.childPhotoUrl,
       childPhotoUrls: childPhotoUrls ?? this.childPhotoUrls,
       uploadedByUid: uploadedByUid ?? this.uploadedByUid,
       createdAt: createdAt ?? this.createdAt,

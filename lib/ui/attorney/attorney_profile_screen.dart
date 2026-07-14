@@ -1,9 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:parentledger/l10n/context_l10n.dart';
+
 import '../../design/design.dart';
 import '../../services/attorney_notification_preferences.dart';
 import '../entry_screen.dart';
+import '../widgets/delete_account_dialogs.dart';
 
 /// Counsel profile, branding fields for PDF exports, and account controls.
 class AttorneyProfileScreen extends StatefulWidget {
@@ -227,22 +230,14 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
                   leading: Icon(Icons.delete_forever_outlined,
                       color: PLDesign.danger.withValues(alpha: 0.9)),
                   title: Text(
-                    'Delete account',
+                    context.tTone('deleteAccountTileTitle'),
                     style: TextStyle(color: PLDesign.danger.withValues(alpha: 0.95)),
                   ),
-                  subtitle: const Text(
-                    'Contact support to permanently remove a counsel workspace.',
-                    style: TextStyle(fontSize: 12),
+                  subtitle: Text(
+                    context.tTone('deleteAccountTileSubtitle'),
+                    style: const TextStyle(fontSize: 12),
                   ),
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Please contact ParentLedger support to delete a counsel account.',
-                        ),
-                      ),
-                    );
-                  },
+                  onTap: () => DeleteAccountDialogs.start(context),
                 ),
                 const SizedBox(height: 16),
                 Text(

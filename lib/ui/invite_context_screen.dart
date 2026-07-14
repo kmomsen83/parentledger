@@ -124,7 +124,8 @@ class _InviteContextScreenState extends State<InviteContextScreen> {
                         ),
                         const SizedBox(height: 36),
                         Text(
-                          'Next: create your profile, accept terms, add your children, then choose a plan or start with limited access.',
+                          'Next: create your profile, accept terms, then finish setup. '
+                          'If this workspace already includes your children, you will not be asked to create them again.',
                           style: PLDesign.caption.copyWith(height: 1.4),
                           textAlign: TextAlign.center,
                         ),

@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Set content to your App Store numeric ID (e.g. 123456789) when known. -->
+  <meta name="pl-ios-appstore-id" content="">
   <title>ParentLedger invite</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
   <style>
     body {
       margin: 0;
@@ -109,8 +112,12 @@
       var isIOS =
         /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var metaIos = document.querySelector('meta[name="pl-ios-appstore-id"]');
+      var iosId = metaIos && metaIos.content ? metaIos.content.trim() : '';
       var storeLink = isIOS
-        ? 'https://apps.apple.com/us/search?term=ParentLedger'
+        ? (iosId
+            ? 'https://apps.apple.com/app/id' + iosId
+            : 'https://apps.apple.com/us/search?term=ParentLedger')
         : 'https://play.google.com/store/apps/details?id=com.parentledger.app';
 
       openStore.href = storeLink;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -5,12 +6,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 
 import '../models/child_model.dart';
 import '../providers/case_context.dart';
 import '../services/child_service.dart';
+import '../services/child_shared_photo_service.dart';
+import '../services/crashlytics_service.dart';
 import 'add_edit_child_screen.dart';
+import 'widgets/child_photo_action_sheet.dart';
+import 'widgets/pick_child_image_helper.dart';
 
 /// Display optional Firestore text fields — empty/null → [emptyLabel].
 String _fieldOrLabel(String? value, {required String emptyLabel}) {
@@ -46,96 +50,145 @@ class _ChildProfileScreenState extends State<ChildProfileScreen> {
     return age;
   }
 
-  /// 📸 PICK SOURCE
+  /// Opens camera / library / remove. Shared family photo on the child document.
   Future<void> pickPhoto() async {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.black87,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) {
-        return SafeArea(
-          child: Wrap(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.camera_alt),
-                title: const Text('Take Photo'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _handlePick(ImageSource.camera);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo),
-                title: const Text('Choose from Gallery'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _handlePick(ImageSource.gallery);
-                },
-              ),
-            ],
-          ),
-        );
-      },
+    final caseId = context.read<CaseContext>().caseId;
+    if (caseId == null) return;
+
+    final sheetContext = context;
+    final fresh = await ChildService.watchChild(caseId, widget.child.id).first;
+    if (!sheetContext.mounted) return;
+    final hasPhoto = (fresh?.sharedFamilyPhotoUrl ?? '').trim().isNotEmpty;
+
+    if (!sheetContext.mounted) return;
+    final choice = await showChildPhotoActionSheet(
+      sheetContext,
+      hasExistingPhoto: hasPhoto,
     );
-  }
+    if (!sheetContext.mounted || choice == null) return;
 
-  /// 📸 HANDLE PICK + UPLOAD
-  Future<void> _handlePick(ImageSource source) async {
-    try {
-      final caseId = context.read<CaseContext>().caseId;
-
-      if (caseId == null) return;
-
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source);
-
-      if (picked == null) return;
-
-      setState(() {
-        uploading = true;
-        localImagePath = picked.path;
-      });
-
-      final file = File(picked.path);
-
-      final ref = FirebaseStorage.instance
-          .ref('cases/$caseId/children/${widget.child.id}.jpg');
-
-      await ref.putFile(file);
-
-      final url = await ref.getDownloadURL();
-
-      await ChildService.updateChildPartial(
-        caseId: caseId,
-        childId: widget.child.id,
-        data: {
-          'photoUrl': url,
-        },
-      );
-
-      if (!mounted) return;
-
-      setState(() => localImagePath = null);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Photo updated')),
-      );
-    } catch (_) {
-      if (kDebugMode) {
-        debugPrint('Upload failed');
-      }
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Upload failed')),
-        );
-      }
+    if (choice == ChildPhotoSheetResult.removePhoto) {
+      await _removePhoto(caseId, fresh ?? widget.child);
+      return;
     }
 
-    if (mounted) {
-      setState(() => uploading = false);
+    final source = choice == ChildPhotoSheetResult.takePhoto
+        ? ImageSource.camera
+        : ImageSource.gallery;
+    await _uploadPicked(caseId, source);
+  }
+
+  Future<void> _removePhoto(String caseId, ChildModel model) async {
+    setState(() => uploading = true);
+    try {
+      await ChildSharedPhotoService.removeSharedPhotos(
+        caseId: caseId,
+        childId: model.id,
+        childPhotoUrl: model.childPhotoUrl,
+        legacyPhotoUrl: model.photoUrl,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Photo removed')),
+      );
+    } catch (e, st) {
+      await CrashlyticsService.recordError(
+        e,
+        st,
+        reason: 'child_profile_photo_remove',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not remove photo: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => uploading = false);
+    }
+  }
+
+  Future<void> _uploadPicked(String caseId, ImageSource source) async {
+    File? prepared;
+    try {
+      prepared = await pickAndPrepareChildPhotoFile(source);
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('[ChildProfile] pick/prepare failed: $e\n$st');
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not read that image. Try another photo or take a new picture.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (prepared == null || !mounted) return;
+
+    final pickedFile = prepared;
+    setState(() {
+      uploading = true;
+      localImagePath = pickedFile.path;
+    });
+
+    try {
+      await ChildSharedPhotoService.uploadProfileJpeg(
+        caseId: caseId,
+        childId: widget.child.id,
+        sourceFile: pickedFile,
+      ).timeout(
+        const Duration(seconds: 45),
+        onTimeout: () {
+          throw TimeoutException('child_photo_upload', const Duration(seconds: 45));
+        },
+      );
+      if (!mounted) return;
+      setState(() => localImagePath = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Photo updated — your co-parent can see it on this child’s profile.',
+          ),
+        ),
+      );
+    } on TimeoutException catch (e, st) {
+      await CrashlyticsService.recordError(
+        e,
+        st,
+        reason: 'child_profile_photo_timeout',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Upload is taking too long. Check your connection and try again.',
+            ),
+          ),
+        );
+      }
+    } catch (e, st) {
+      final silent = e.toString().toLowerCase().contains('cancel');
+      if (!silent) {
+        await CrashlyticsService.recordError(
+          e,
+          st,
+          reason: 'child_profile_photo_upload',
+        );
+      }
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Photo upload failed. Please try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => uploading = false);
+      }
     }
   }
 
@@ -254,10 +307,10 @@ class _ChildProfileScreenState extends State<ChildProfileScreen> {
                                         File(localImagePath!),
                                         fit: BoxFit.cover,
                                       )
-                                    : child.photoUrl != null &&
-                                            child.photoUrl!.isNotEmpty
+                                    : child.sharedFamilyPhotoUrl != null &&
+                                            child.sharedFamilyPhotoUrl!.isNotEmpty
                                         ? Image.network(
-                                            child.photoUrl!,
+                                            child.sharedFamilyPhotoUrl!,
                                             fit: BoxFit.cover,
                                           )
                                         : Center(

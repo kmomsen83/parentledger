@@ -1,0 +1,616 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CampaignGoal {
+  APP_DOWNLOADS
+  FREE_TRIAL_STARTS
+  FEATURE_AWARENESS
+  PROBLEM_AWARENESS
+  RETARGETING
+  ORGANIC_SOCIAL
+  APP_STORE_PROMO
+}
+
+enum Platform {
+  TIKTOK
+  INSTAGRAM_REELS
+  FACEBOOK_REELS
+  YOUTUBE_SHORTS
+  UNIVERSAL_VERTICAL
+}
+
+enum CreativeFormat {
+  REAL_USER_STORY
+  PROBLEM_SOLUTION
+  TEXT_MESSAGE_SCENARIO
+  SCREEN_RECORDING_WALKTHROUGH
+  WISH_I_HAD_THIS
+  THREE_REASONS
+  BEFORE_AFTER
+  PARENT_POV
+  ATTORNEY_POV
+  FEATURE_DEMONSTRATION
+  MYTH_VS_REALITY
+  COMMENT_REPLY
+  APP_DISCOVERY
+  QUIET_EMOTIONAL_STORY
+  DIRECT_RESPONSE
+}
+
+enum Tone {
+  AUTHENTIC
+  CALM
+  RELATABLE
+  FRUSTRATED_CONTROLLED
+  REASSURING
+  SERIOUS
+  EMOTIONAL
+  CONFIDENT
+  EDUCATIONAL
+  URGENT
+  LIGHT_HUMOR
+}
+
+enum ProjectStatus {
+  DRAFT
+  READY
+  RENDERING
+  COMPLETE
+  FAILED
+  ARCHIVED
+}
+
+enum RenderJobStatus {
+  QUEUED
+  PREPARING
+  RENDERING
+  UPLOADING
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum SceneType {
+  HOOK
+  SCREENSHOT
+  SCREEN_RECORDING
+  TEXT_MESSAGE
+  EXPENSE
+  RECEIPT
+  CALENDAR
+  FEATURE_CARD
+  TESTIMONIAL_STYLE
+  DISCLAIMER
+  CTA
+}
+
+enum MediaCategory {
+  APP_SCREENSHOTS
+  SCREEN_RECORDINGS
+  LOGOS
+  ICONS
+  BACKGROUNDS
+  RECEIPTS
+  CALENDAR
+  MESSAGES
+  EXPENSES
+  DOCUMENTS
+  EXCHANGE_CHECK_IN
+  OTHER
+}
+
+enum CaptionStyle {
+  CLEAN_WHITE
+  PARENTLEDGER_BLUE
+  BOLD_CREATOR
+  MINIMAL_LOWER_THIRD
+  HIGHLIGHTED_KEYWORDS
+  TEXT_MESSAGE_STYLE
+}
+
+enum TransitionType {
+  FADE
+  CUT
+  SLIDE
+  ZOOM
+  SOFT_DISSOLVE
+}
+
+enum PublishingStatus {
+  DRAFT
+  READY
+  MANUALLY_POSTED
+  SCHEDULED
+  FAILED
+}
+
+enum ComplianceSeverity {
+  BLOCKING
+  WARNING
+  SUGGESTION
+}
+
+enum StorageProvider {
+  LOCAL
+  SUPABASE
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model User {
+  id                   String    @id @default(cuid())
+  email                String    @unique
+  name                 String?
+  passwordHash         String
+  role                 Role      @default(VIEWER)
+  active               Boolean   @default(true)
+  failedLoginAttempts  Int       @default(0)
+  lockedUntil          DateTime?
+  twoFactorEnabled     Boolean   @default(false)
+  twoFactorSecret      String?
+  twoFactorTempSecret  String?
+  mustChangePassword   Boolean   @default(false)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  brandSettings       BrandSettings?
+  mediaAssets         MediaAsset[]
+  adProjects          AdProject[]
+  renderJobs          RenderJob[]
+  aiUsageLogs         AIUsageLog[]
+  publishingRecords   PublishingRecord[]
+  auditLogs           AuditLog[]
+  voiceovers          Voiceover[]
+  sessions            AuthSession[]
+  passwordResetTokens PasswordResetToken[]
+  invitationsSent     UserInvitation[]     @relation("InvitedBy")
+
+  @@index([role])
+  @@index([active])
+}
+
+model AuthSession {
+  id           String    @id @default(cuid())
+  userId       String
+  sessionToken String    @unique
+  userAgent    String?
+  ipAddress    String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model UserInvitation {
+  id          String    @id @default(cuid())
+  email       String
+  role        Role
+  tokenHash   String    @unique
+  invitedById String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  invitedBy User @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model BrandSettings {
+  id                String         @id @default(cuid())
+  userId            String         @unique
+  brandName         String         @default("ParentLedger")
+  productDescription String        @default("Keep your co-parenting schedule, messages, expenses, documents, and important events organized in one place.")
+  website           String         @default("https://parentledger.app")
+  appStoreUrl       String         @default("https://apps.apple.com/app/parentledger")
+  googlePlayUrl     String         @default("https://play.google.com/store/apps/details?id=com.parentledger.app")
+  primaryCta        String         @default("Download ParentLedger on the App Store or Google Play.")
+  primaryColor      String         @default("#1B4F72")
+  secondaryColor    String         @default("#148F77")
+  accentColor       String         @default("#5DADE2")
+  fontFamily        String         @default("Inter")
+  appIconAssetId    String?
+  logoAssetId       String?
+  defaultDisclaimer String         @default("ParentLedger helps organize information and is not a substitute for legal advice.")
+  defaultVoiceId    String?
+  defaultDuration   Int            @default(15)
+  defaultPlatform   Platform       @default(UNIVERSAL_VERTICAL)
+  defaultCaptionStyle CaptionStyle @default(CLEAN_WHITE)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  features FeatureFlag[]
+}
+
+model FeatureFlag {
+  id              String        @id @default(cuid())
+  brandSettingsId String
+  key             String
+  label           String
+  enabled         Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  brandSettings BrandSettings @relation(fields: [brandSettingsId], references: [id], onDelete: Cascade)
+
+  @@unique([brandSettingsId, key])
+  @@index([brandSettingsId])
+}
+
+model MediaAsset {
+  id            String        @id @default(cuid())
+  userId        String
+  filename      String
+  originalName  String
+  mimeType      String
+  extension     String
+  sizeBytes     Int
+  width         Int?
+  height        Int?
+  durationMs    Int?
+  storageKey    String
+  thumbnailKey  String?
+  category      MediaCategory @default(OTHER)
+  isBrandAsset  Boolean       @default(false)
+  isFavorite    Boolean       @default(false)
+  redacted      Boolean       @default(false)
+  description   String?
+  deletedAt     DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tags   MediaTag[]
+  scenes Scene[]
+
+  @@index([userId, category])
+  @@index([userId, deletedAt])
+  @@index([isBrandAsset])
+}
+
+model MediaTag {
+  id      String @id @default(cuid())
+  mediaId String
+  tag     String
+
+  media MediaAsset @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaId, tag])
+  @@index([tag])
+}
+
+model AdProject {
+  id              String         @id @default(cuid())
+  userId          String
+  title           String
+  campaignGoal    CampaignGoal
+  platform        Platform       @default(UNIVERSAL_VERTICAL)
+  durationSeconds Int            @default(15)
+  audience        String
+  customAudience  String?
+  painPoint       String
+  creativeFormat  CreativeFormat @default(REAL_USER_STORY)
+  tone            Tone           @default(AUTHENTIC)
+  templateKey     String         @default("real-user-story")
+  status          ProjectStatus  @default(DRAFT)
+  hook            String?
+  voiceoverScript String?
+  onScreenCaptions Json?
+  cta             String?
+  socialCaption   String?
+  hashtags        String[]       @default([])
+  selectedMediaIds String[]      @default([])
+  captionStyle    CaptionStyle   @default(CLEAN_WHITE)
+  captionPosition String         @default("bottom")
+  fontSize        Int            @default(48)
+  logoVisible     Boolean        @default(true)
+  voiceVolume     Float          @default(1.0)
+  musicVolume     Float          @default(0.15)
+  thumbnailKey    String?
+  selectedConceptId String?
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  concepts          AdConcept[]
+  scriptVersions    ScriptVersion[]
+  scenes            Scene[]
+  voiceovers        Voiceover[]
+  captionSegments   CaptionSegment[]
+  renderJobs        RenderJob[]
+  publishingRecords PublishingRecord[]
+
+  @@index([userId, status])
+  @@index([userId, deletedAt])
+  @@index([updatedAt])
+}
+
+model AdConcept {
+  id                    String   @id @default(cuid())
+  projectId             String
+  title                 String
+  firstScreenHook       String
+  voiceoverScript       String
+  scenePlan             Json
+  onScreenTextByScene   Json
+  recommendedScreenshots Json
+  visualMovement        Json
+  cta                   String
+  socialCaption         String
+  hashtags              String[]
+  estimatedSpokenDuration Float
+  emotionalAngle        String
+  whyItMayPerform       String
+  complianceWarnings    String[] @default([])
+  selected              Boolean  @default(false)
+  rawJson               Json
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model ScriptVersion {
+  id        String   @id @default(cuid())
+  projectId String
+  label     String
+  hook      String?
+  script    String
+  captions  Json?
+  cta       String?
+  caption   String?
+  hashtags  String[] @default([])
+  createdAt DateTime @default(now())
+
+  project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model Scene {
+  id              String         @id @default(cuid())
+  projectId       String
+  orderIndex      Int
+  type            SceneType
+  startFrame      Int            @default(0)
+  durationFrames  Int            @default(90)
+  mediaAssetId    String?
+  cropSettings    Json?
+  background      String?
+  voiceoverPhrase String?
+  captionText     String?
+  headline        String?
+  supportingText  String?
+  animation       String?
+  transition      TransitionType @default(FADE)
+  deviceFrame     Boolean        @default(true)
+  logoVisible     Boolean        @default(true)
+  disclaimer      String?
+  cta             String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  project    AdProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, orderIndex])
+}
+
+model Voiceover {
+  id           String   @id @default(cuid())
+  projectId    String
+  userId       String
+  version      Int      @default(1)
+  text         String
+  voiceId      String
+  modelId      String
+  storageKey   String
+  durationMs   Int
+  estimatedCost Float?
+  isActive     Boolean  @default(true)
+  mock         Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, isActive])
+}
+
+model CaptionSegment {
+  id          String   @id @default(cuid())
+  projectId   String
+  orderIndex  Int
+  text        String
+  startMs     Int
+  endMs       Int
+  emphasisWords String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, orderIndex])
+}
+
+model RenderJob {
+  id           String          @id @default(cuid())
+  projectId    String
+  userId       String
+  status       RenderJobStatus @default(QUEUED)
+  progress     Float           @default(0)
+  startedAt    DateTime?
+  completedAt  DateTime?
+  errorMessage String?
+  compositionId String         @default("RealUserStory")
+  width        Int             @default(1080)
+  height       Int             @default(1920)
+  fps          Int             @default(30)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  project AdProject     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  output  RenderOutput?
+
+  @@index([status, createdAt])
+  @@index([projectId])
+}
+
+model RenderOutput {
+  id         String   @id @default(cuid())
+  renderJobId String  @unique
+  storageKey String
+  fileSize   Int?
+  durationMs Int?
+  mimeType   String   @default("video/mp4")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  renderJob RenderJob @relation(fields: [renderJobId], references: [id], onDelete: Cascade)
+}
+
+model PromptVersion {
+  id        String   @id @default(cuid())
+  key       String
+  version   Int
+  content   String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([key, version])
+  @@index([key, active])
+}
+
+model AIUsageLog {
+  id            String   @id @default(cuid())
+  userId        String
+  projectId     String?
+  operation     String
+  promptVersion String?
+  model         String
+  input         Json
+  output        Json?
+  tokenUsage    Json?
+  estimatedCost Float?
+  errorState    String?
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([operation])
+}
+
+model PublishingRecord {
+  id              String           @id @default(cuid())
+  projectId       String
+  userId          String
+  platform        Platform
+  caption         String?
+  hashtags        String[]         @default([])
+  scheduledDate   DateTime?
+  status          PublishingStatus @default(DRAFT)
+  externalPostId  String?
+  postUrl         String?
+  errorDetails    String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([userId, status])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  ipAddress String?
+  userAgent String?
+  success   Boolean  @default(true)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([entity, entityId])
+  @@index([action, createdAt])
+}
+
+model TemplateDefinition {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String
+  compositionId String
+  previewNotes String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model CaptionStyleDefinition {
+  id          String       @id @default(cuid())
+  key         CaptionStyle @unique
+  name        String
+  description String
+  previewCss  Json?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model ComplianceRule {
+  id          String              @id @default(cuid())
+  key         String              @unique
+  pattern     String
+  severity    ComplianceSeverity
+  message     String
+  active      Boolean             @default(true)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+}

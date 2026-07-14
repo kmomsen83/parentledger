@@ -71,7 +71,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>ParentLedger uses the camera for profile photos, exchange check-ins, and evidence capture.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>ParentLedger needs photo library access to attach evidence and choose profile images.</string>
+	<string>ParentLedger needs photo library access to choose child and profile photos and to attach evidence.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ParentLedger saves generated and exported records to your photo library when requested.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -90,6 +90,24 @@
 				<string>parentledger</string>
 			</array>
 		</dict>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+		<string>fetch</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ParentLedger uses the microphone only when you tap the voice button to dictate notes for an exchange or summary.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>ParentLedger converts your dictated notes into text on this device so you can add them to entries and summaries.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>mailto</string>
+		<string>tel</string>
+		<string>sms</string>
+		<string>itms-apps</string>
+		<string>maps</string>
+		<string>comgooglemaps</string>
 	</array>
 </dict>
 </plist>

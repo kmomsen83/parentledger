@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../utils/child_name_normalize.dart';
+import 'case_messaging_service.dart';
 import 'event_logger_service.dart';
 import 'invite_callable_utils.dart';
 
@@ -126,7 +130,22 @@ class InviteService {
     }
 
     await _handleMergeIfNeeded(user.uid);
+    await _ensureCaseThreadsAfterJoin(user.uid);
     // `invite_accepted` is recorded by the `acceptInvite` Cloud Function (hashed ledger).
+  }
+
+  /// Seeds `cases/{caseId}/conversations/*` after SMS / legacy [acceptInvite] (token flow does this in UI).
+  static Future<void> _ensureCaseThreadsAfterJoin(String uid) async {
+    try {
+      final snap = await _db.collection('users').doc(uid).get();
+      final cid = snap.data()?['caseId'] as String?;
+      if (cid == null || cid.isEmpty) return;
+      await CaseMessagingService.ensureCaseThreads(cid);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('ensureCaseThreads after acceptInvite: $e');
+      }
+    }
   }
 
   /// Shareable attorney invite (path-only URLs; no query params).
@@ -203,10 +222,6 @@ class InviteService {
     if (dseg != token && Uri.decodeComponent(dseg) != token) {
       throw Exception('Invalid attorney deep link from server.');
     }
-    // ignore: avoid_print
-    print('Invite token: $token');
-    // ignore: avoid_print
-    print('Universal link: $universalLink');
     return AttorneyInviteLinks(
       token: token,
       universalLink: universalLink,
@@ -215,13 +230,40 @@ class InviteService {
   }
 
   static Future<Map<String, dynamic>> validateInvite(String inviteId) async {
-    final callable = _functions.httpsCallable('validateInvite');
-    final result = await callable.call(<String, dynamic>{'inviteId': inviteId});
-    final data = Map<String, dynamic>.from(
-      (result.data as Map?)?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
+    final trimmed = inviteId.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('Invite code invalid or expired.');
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw Exception('Sign in to use this invite code.');
+    }
+    final callable = _functions.httpsCallable(
+      'validateInvite',
+      options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
     );
-    return data;
+    try {
+      final result = await callable
+          .call(<String, dynamic>{'inviteId': trimmed})
+          .timeout(const Duration(seconds: 60));
+      final data = Map<String, dynamic>.from(
+        (result.data as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{},
+      );
+      if (data.isEmpty) {
+        if (kDebugMode) {
+          debugPrint(
+            'validateInvite empty payload inviteId=$trimmed path=caseInvites/$trimmed',
+          );
+        }
+        throw Exception('Invite code invalid or expired.');
+      }
+      return data;
+    } on FirebaseFunctionsException {
+      rethrow;
+    } on TimeoutException {
+      rethrow;
+    }
   }
 
   static Future<void> _handleMergeIfNeeded(String userId) async {
@@ -229,10 +271,24 @@ class InviteService {
     final userSnap = await userRef.get();
 
     final data = userSnap.data();
-    final mergeFrom = data?['mergeFromCaseId'];
-    final newCaseId = data?['caseId'];
+    final mergeFrom = data?['mergeFromCaseId'] as String?;
+    final newCaseId = data?['caseId'] as String?;
 
-    if (mergeFrom == null || newCaseId == null) return;
+    if (mergeFrom == null || mergeFrom.isEmpty || newCaseId == null || newCaseId.isEmpty) {
+      return;
+    }
+
+    final targetAny = await _db
+        .collection('cases')
+        .doc(newCaseId)
+        .collection('children')
+        .limit(1)
+        .get();
+
+    if (targetAny.docs.isNotEmpty) {
+      await userRef.update({'mergeFromCaseId': FieldValue.delete()});
+      return;
+    }
 
     final oldChildren = await _db
         .collection('cases')
@@ -240,12 +296,29 @@ class InviteService {
         .collection('children')
         .get();
 
+    if (oldChildren.docs.isEmpty) {
+      await userRef.update({'mergeFromCaseId': FieldValue.delete()});
+      return;
+    }
+
+    final usedNames = <String>{};
     for (final doc in oldChildren.docs) {
+      final raw = doc.data();
+      final nm = normalizeChildNameForDedupe((raw['name'] ?? '').toString());
+      if (nm.isNotEmpty) {
+        if (usedNames.contains(nm)) continue;
+        usedNames.add(nm);
+      }
+      final copy = Map<String, dynamic>.from(raw);
+      copy.remove('photoUrl');
+      copy.remove('childPhotoUrl');
+      copy.remove('childPhotoUrls');
+      copy.remove('uploadedByUid');
       await _db
           .collection('cases')
           .doc(newCaseId)
           .collection('children')
-          .add(doc.data());
+          .add(copy);
     }
 
     await userRef.update({
@@ -254,8 +327,9 @@ class InviteService {
   }
 
   static Future<void> checkAndAcceptInvite(User user) async {
-    if (pendingInviteId != null) {
-      final inviteId = pendingInviteId!;
+    final pendingId = pendingInviteId?.trim();
+    if (pendingId != null && pendingId.isNotEmpty) {
+      final inviteId = pendingId;
       pendingInviteId = null;
       try {
         await acceptInvite(inviteId);

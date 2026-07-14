@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +60,37 @@ class _AttorneyOnboardingScreenState extends State<AttorneyOnboardingScreen> {
       final parts = dn.split(RegExp(r'\s+'));
       if (parts.isNotEmpty) _firstName.text = parts.first;
       if (parts.length > 1) _lastName.text = parts.sublist(1).join(' ');
+    }
+    _prefillFromProfile(u?.uid);
+  }
+
+  /// Web attorney registration stores name/firm/bar on the user doc before
+  /// this wizard runs — carry that data through instead of asking again.
+  Future<void> _prefillFromProfile(String? uid) async {
+    if (uid == null) return;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+      final d = snap.data();
+      if (d == null || !mounted) return;
+      void fill(TextEditingController c, Object? v) {
+        final s = (v ?? '').toString().trim();
+        if (c.text.trim().isEmpty && s.isNotEmpty) c.text = s;
+      }
+
+      setState(() {
+        fill(_firstName, d['firstName']);
+        fill(_lastName, d['lastName']);
+        fill(_firm, d['firmName']);
+        fill(_bar, d['barNumber']);
+        fill(_email, d['attorneyEmail'] ?? d['email']);
+        fill(_phone, d['phone']);
+        fill(_jurisdiction, d['jurisdiction']);
+      });
+    } catch (_) {
+      // Prefill is best-effort only.
     }
   }
 

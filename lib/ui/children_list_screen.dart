@@ -73,9 +73,8 @@ class ChildListItem extends StatelessWidget {
     required this.onTapEdit,
     required this.onDelete,
     this.deleting = false,
-
-    /// Owner-only private photo (not read from shared case `photoUrl`).
     this.displayPhotoUrl,
+    this.readOnly = false,
   });
 
   final ChildModel child;
@@ -84,6 +83,7 @@ class ChildListItem extends StatelessWidget {
   final VoidCallback onDelete;
   final bool deleting;
   final String? displayPhotoUrl;
+  final bool readOnly;
 
   static const BorderRadius _radius = BorderRadius.all(Radius.circular(16));
 
@@ -103,47 +103,97 @@ class ChildListItem extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: InkWell(
-              onTap: onTapEdit,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    buildChildAvatar(displayPhotoUrl, radius: 26),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            child.name.isNotEmpty ? child.name : 'Child',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
+            child: readOnly
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        buildChildAvatar(displayPhotoUrl, radius: 26),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                child.name.isNotEmpty ? child.name : 'Child',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                ageLabel,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Shared family · view only',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.45),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            ageLabel,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.65),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
+                        ),
+                      ],
+                    ),
+                  )
+                : InkWell(
+                    onTap: onTapEdit,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          buildChildAvatar(displayPhotoUrl, radius: 26),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  child.name.isNotEmpty ? child.name : 'Child',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  ageLabel,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.65),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
+                  ),
           ),
-          if (deleting)
+          if (!readOnly && deleting)
             const Padding(
               padding: EdgeInsets.only(right: 12),
               child: SizedBox(
@@ -152,7 +202,7 @@ class ChildListItem extends StatelessWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             )
-          else
+          else if (!readOnly)
             IconButton(
               tooltip: 'Remove from case',
               onPressed: onDelete,
@@ -192,28 +242,20 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
 
   bool _loading = false;
   bool _continuing = false;
-  String? _caseId;
   String? _deletingChildId;
 
-  @override
-  void initState() {
-    super.initState();
-    _loadCase();
-  }
-
-  Future<void> _loadCase() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-
-    final doc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .get();
-
-    if (!mounted) return;
-    setState(() {
-      _caseId = doc.data()?['caseId'] as String?;
-    });
+  static int _compareChildDocs(
+    QueryDocumentSnapshot<Map<String, dynamic>> a,
+    QueryDocumentSnapshot<Map<String, dynamic>> b,
+  ) {
+    final ta = a.data()['createdAt'];
+    final tb = b.data()['createdAt'];
+    if (ta is Timestamp && tb is Timestamp) {
+      return tb.compareTo(ta);
+    }
+    if (ta is Timestamp) return -1;
+    if (tb is Timestamp) return 1;
+    return a.id.compareTo(b.id);
   }
 
   void _showError(String msg) {
@@ -261,13 +303,12 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
     return 'Age —';
   }
 
-  Future<void> _addChild() async {
+  Future<void> _addChild(String caseId) async {
     if (_loading) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final user = FirebaseAuth.instance.currentUser;
-    final cid = _caseId;
-    if (user == null || cid == null) {
+    if (user == null) {
       _showError('Missing case');
       return;
     }
@@ -279,15 +320,11 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
     setState(() => _loading = true);
 
     try {
-      await FirebaseFirestore.instance
-          .collection('cases')
-          .doc(cid)
-          .collection('children')
-          .add({
-        'name': name,
-        'age': ageParsed,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      await ChildService.addChild(
+        caseId: caseId,
+        name: name,
+        age: ageParsed,
+      );
 
       _nameController.clear();
       _ageController.clear();
@@ -297,6 +334,8 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tTone('childAddedSuccessfully'))),
       );
+    } on DuplicateChildNameException {
+      _showError('A child with that name is already in this family.');
     } catch (_) {
       _showError('Failed to add child');
     } finally {
@@ -305,11 +344,11 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
   }
 
   Future<void> _confirmDeleteChild({
+    required String caseId,
     required String childId,
     required String name,
   }) async {
-    final cid = _caseId;
-    if (cid == null || _deletingChildId != null) return;
+    if (_deletingChildId != null) return;
 
     final ok = await showDialog<bool>(
       context: context,
@@ -336,7 +375,7 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
 
     setState(() => _deletingChildId = childId);
     try {
-      await ChildService.deleteChild(caseId: cid, childId: childId);
+      await ChildService.deleteChild(caseId: caseId, childId: childId);
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
         await ChildPrivatePhotoService.deleteAllForChild(childId);
@@ -361,17 +400,19 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
     }
   }
 
-  Future<void> _continueFlow() async {
+  Future<void> _continueFlow(
+    String caseId, {
+    required bool clearJoinedInviteFlag,
+  }) async {
     final user = FirebaseAuth.instance.currentUser;
-    final cid = _caseId;
-    if (user == null || cid == null) return;
+    if (user == null) return;
 
     setState(() => _continuing = true);
 
     try {
       final snapshot = await FirebaseFirestore.instance
           .collection('cases')
-          .doc(cid)
+          .doc(caseId)
           .collection('children')
           .get();
 
@@ -380,12 +421,17 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
         return;
       }
 
+      final patch = <String, dynamic>{
+        'onboardingStep': OnboardingSteps.childrenAdded,
+      };
+      if (clearJoinedInviteFlag) {
+        patch['joinedViaCoparentInvite'] = FieldValue.delete();
+      }
+
       await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
-          .update({
-        'onboardingStep': OnboardingSteps.childrenAdded,
-      });
+          .update(patch);
     } catch (_) {
       _showError('Could not continue');
     } finally {
@@ -404,6 +450,8 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
   Widget build(BuildContext context) {
     const EdgeInsets pagePadding =
         EdgeInsets.symmetric(horizontal: 18, vertical: 8);
+
+    final uid = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -433,206 +481,315 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
               bottom: pagePadding.vertical + 4,
               top: 4,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Add each child once. You can edit details later from your case.',
-                  style: PLDesign.body.copyWith(height: 1.35),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
-                Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextFormField(
-                        controller: _nameController,
-                        textCapitalization: TextCapitalization.words,
-                        style: const TextStyle(color: Colors.white),
-                        decoration: _inputDecoration('Legal first name'),
-                        validator: (v) {
-                          final t = v?.trim() ?? '';
-                          if (t.isEmpty) return 'Name cannot be empty';
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _ageController,
-                        keyboardType: TextInputType.number,
-                        style: const TextStyle(color: Colors.white),
-                        decoration: _inputDecoration('Age (years)'),
-                        validator: (v) {
-                          final t = v?.trim() ?? '';
-                          if (t.isEmpty) return 'Age is required';
-                          if (int.tryParse(t) == null) {
-                            return 'Age must be a number';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: _loading ? null : _addChild,
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(52),
-                          backgroundColor: PLDesign.primary,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+            child: uid == null
+                ? const Center(child: CircularProgressIndicator())
+                : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                    stream: FirebaseFirestore.instance
+                        .collection('users')
+                        .doc(uid)
+                        .snapshots(),
+                    builder: (context, userSnap) {
+                      if (!userSnap.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final ud = userSnap.data!.data();
+                      if (ud == null) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final caseId = (ud['caseId'] as String?)?.trim();
+                      final joinedViaInvite =
+                          ud['joinedViaCoparentInvite'] == true;
+                      if (caseId == null || caseId.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'Missing workspace',
+                            style: PLDesign.body,
                           ),
-                        ),
-                        child: _loading
-                            ? const SizedBox(
-                                height: 22,
-                                width: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Text(context.tTone('addChild')),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                if (_caseId == null)
-                  const Expanded(
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else
-                  Expanded(
-                    child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: FirebaseFirestore.instance
-                          .collection('users')
-                          .doc(FirebaseAuth.instance.currentUser!.uid)
-                          .collection('childPrivate')
-                          .snapshots(),
-                      builder: (context, privSnap) {
-                        final privatePrimary = <String, String>{};
-                        if (privSnap.hasData) {
-                          for (final d in privSnap.data!.docs) {
-                            final urls = d.data()['photoUrls'];
-                            if (urls is List && urls.isNotEmpty) {
-                              final u = urls.first.toString().trim();
-                              if (u.isNotEmpty) {
-                                privatePrimary[d.id] = u;
-                              }
-                            }
+                        );
+                      }
+
+                      return StreamBuilder<
+                          DocumentSnapshot<Map<String, dynamic>>>(
+                        stream: FirebaseFirestore.instance
+                            .collection('cases')
+                            .doc(caseId)
+                            .snapshots(),
+                        builder: (context, caseSnap) {
+                          String? ownerUid;
+                          if (caseSnap.hasData && caseSnap.data!.exists) {
+                            ownerUid =
+                                caseSnap.data!.data()?['ownerId'] as String?;
                           }
-                        }
 
-                        return StreamBuilder<
-                            QuerySnapshot<Map<String, dynamic>>>(
-                          stream: FirebaseFirestore.instance
-                              .collection('cases')
-                              .doc(_caseId)
-                              .collection('children')
-                              .orderBy('createdAt', descending: true)
-                              .snapshots(),
-                          builder: (context, snap) {
-                            if (!snap.hasData) {
-                              return const Center(
-                                child: CircularProgressIndicator(),
-                              );
-                            }
-                            final docs = snap.data!.docs;
-                            final hasChildren = docs.isNotEmpty;
+                          return StreamBuilder<
+                              QuerySnapshot<Map<String, dynamic>>>(
+                            stream: FirebaseFirestore.instance
+                                .collection('cases')
+                                .doc(caseId)
+                                .collection('children')
+                                .snapshots(),
+                            builder: (context, childSnap) {
+                              if (!childSnap.hasData) {
+                                return const Center(
+                                  child: CircularProgressIndicator(),
+                                );
+                              }
+                              final docs = List<
+                                  QueryDocumentSnapshot<
+                                      Map<String, dynamic>>>.from(
+                                childSnap.data!.docs,
+                              )..sort(_compareChildDocs);
 
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(
-                                  child: docs.isEmpty
-                                      ? const _EmptyChildrenHint()
-                                      : ListView.separated(
-                                          padding:
-                                              const EdgeInsets.only(bottom: 8),
-                                          itemCount: docs.length,
-                                          separatorBuilder: (_, __) =>
+                              final hasChildren = docs.isNotEmpty;
+                              final ownerKnown =
+                                  ownerUid != null && ownerUid.isNotEmpty;
+                              final readOnlyShared = hasChildren &&
+                                  ((ownerKnown && ownerUid != uid) ||
+                                      (joinedViaInvite && !ownerKnown));
+
+                              return StreamBuilder<
+                                  QuerySnapshot<Map<String, dynamic>>>(
+                                stream: FirebaseFirestore.instance
+                                    .collection('users')
+                                    .doc(uid)
+                                    .collection('childPrivate')
+                                    .snapshots(),
+                                builder: (context, privSnap) {
+                                  final privatePrimary = <String, String>{};
+                                  if (privSnap.hasData) {
+                                    for (final d in privSnap.data!.docs) {
+                                      final urls = d.data()['photoUrls'];
+                                      if (urls is List && urls.isNotEmpty) {
+                                        final u =
+                                            urls.first.toString().trim();
+                                        if (u.isNotEmpty) {
+                                          privatePrimary[d.id] = u;
+                                        }
+                                      }
+                                    }
+                                  }
+
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (readOnlyShared) ...[
+                                        Text(
+                                          'This family already has ${docs.length} ${docs.length == 1 ? 'child' : 'children'} on file. They are shared with everyone in this workspace.',
+                                          style: PLDesign.body
+                                              .copyWith(height: 1.35),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          'You do not need to add them again. Tap Continue when you are ready.',
+                                          style: PLDesign.caption
+                                              .copyWith(height: 1.35),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ] else ...[
+                                        Text(
+                                          'Add each child once. You can edit details later from your case.',
+                                          style: PLDesign.body
+                                              .copyWith(height: 1.35),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        const SizedBox(height: 20),
+                                        Form(
+                                          key: _formKey,
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              TextFormField(
+                                                controller: _nameController,
+                                                textCapitalization:
+                                                    TextCapitalization.words,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                ),
+                                                decoration: _inputDecoration(
+                                                  'Legal first name',
+                                                ),
+                                                validator: (v) {
+                                                  final t = v?.trim() ?? '';
+                                                  if (t.isEmpty) {
+                                                    return 'Name cannot be empty';
+                                                  }
+                                                  return null;
+                                                },
+                                              ),
                                               const SizedBox(height: 12),
-                                          itemBuilder: (context, i) {
-                                            final doc = docs[i];
-                                            final data = doc.data();
-                                            final child = ChildModel.fromMap(
-                                              doc.id,
-                                              data,
-                                              caseId: _caseId,
-                                            );
-                                            final name =
-                                                data['name']?.toString() ??
-                                                    child.name;
-                                            final toEdit =
-                                                child.copyWith(name: name);
-                                            final busy =
-                                                _deletingChildId == doc.id;
+                                              TextFormField(
+                                                controller: _ageController,
+                                                keyboardType:
+                                                    TextInputType.number,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                ),
+                                                decoration: _inputDecoration(
+                                                  'Age (years)',
+                                                ),
+                                                validator: (v) {
+                                                  final t = v?.trim() ?? '';
+                                                  if (t.isEmpty) {
+                                                    return 'Age is required';
+                                                  }
+                                                  if (int.tryParse(t) == null) {
+                                                    return 'Age must be a number';
+                                                  }
+                                                  return null;
+                                                },
+                                              ),
+                                              const SizedBox(height: 16),
+                                              FilledButton(
+                                                onPressed: _loading
+                                                    ? null
+                                                    : () => _addChild(caseId),
+                                                style: FilledButton.styleFrom(
+                                                  minimumSize: const Size
+                                                      .fromHeight(52),
+                                                  backgroundColor:
+                                                      PLDesign.primary,
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            14,
+                                                          ),
+                                                  ),
+                                                ),
+                                                child: _loading
+                                                    ? const SizedBox(
+                                                        height: 22,
+                                                        width: 22,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color: Colors.white,
+                                                        ),
+                                                      )
+                                                    : Text(
+                                                        context
+                                                            .tTone('addChild'),
+                                                      ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 18),
+                                      Expanded(
+                                        child: docs.isEmpty
+                                            ? _EmptyChildrenHint(
+                                                readOnlyShared:
+                                                    readOnlyShared,
+                                              )
+                                            : ListView.separated(
+                                                padding: const EdgeInsets.only(
+                                                  bottom: 8,
+                                                ),
+                                                itemCount: docs.length,
+                                                separatorBuilder: (_, __) =>
+                                                    const SizedBox(height: 12),
+                                                itemBuilder: (context, i) {
+                                                  final doc = docs[i];
+                                                  final data = doc.data();
+                                                  final child =
+                                                      ChildModel.fromMap(
+                                                    doc.id,
+                                                    data,
+                                                    caseId: caseId,
+                                                  );
+                                                  final name =
+                                                      data['name']
+                                                              ?.toString() ??
+                                                          child.name;
+                                                  final toEdit = child.copyWith(
+                                                    name: name,
+                                                  );
+                                                  final busy =
+                                                      _deletingChildId ==
+                                                          doc.id;
 
                                             return ChildListItem(
                                               child: toEdit,
                                               displayPhotoUrl:
-                                                  privatePrimary[doc.id],
-                                              ageLabel: _ageLabel(child, data),
-                                              deleting: busy,
-                                              onTapEdit: () {
-                                                Navigator.pushNamed(
-                                                  context,
-                                                  '/editChild',
-                                                  arguments: toEdit,
-                                                );
-                                              },
-                                              onDelete: () =>
-                                                  _confirmDeleteChild(
-                                                childId: doc.id,
-                                                name: name.isNotEmpty
-                                                    ? name
-                                                    : 'Child',
+                                                  toEdit.sharedFamilyPhotoUrl ??
+                                                      privatePrimary[doc.id],
+                                                    ageLabel: _ageLabel(
+                                                      child,
+                                                      data,
+                                                    ),
+                                                    readOnly: readOnlyShared,
+                                                    deleting: busy,
+                                                    onTapEdit: () {
+                                                      Navigator.pushNamed(
+                                                        context,
+                                                        '/editChild',
+                                                        arguments: toEdit,
+                                                      );
+                                                    },
+                                                    onDelete: () =>
+                                                        _confirmDeleteChild(
+                                                      caseId: caseId,
+                                                      childId: doc.id,
+                                                      name: name.isNotEmpty
+                                                          ? name
+                                                          : 'Child',
+                                                    ),
+                                                  );
+                                                },
                                               ),
-                                            );
-                                          },
-                                        ),
-                                ),
-                                const SizedBox(height: 12),
-                                FilledButton(
-                                  onPressed: _continuing || !hasChildren
-                                      ? null
-                                      : _continueFlow,
-                                  style: FilledButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(54),
-                                    backgroundColor: PLDesign.primary,
-                                    disabledBackgroundColor: PLDesign.primary
-                                        .withValues(alpha: 0.35),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                  ),
-                                  child: _continuing
-                                      ? const SizedBox(
-                                          height: 22,
-                                          width: 22,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white,
-                                          ),
-                                        )
-                                      : const Text(
-                                          'Continue',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 16,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      FilledButton(
+                                        onPressed: _continuing || !hasChildren
+                                            ? null
+                                            : () => _continueFlow(
+                                                  caseId,
+                                                  clearJoinedInviteFlag:
+                                                      readOnlyShared,
+                                                ),
+                                        style: FilledButton.styleFrom(
+                                          minimumSize:
+                                              const Size.fromHeight(54),
+                                          backgroundColor: PLDesign.primary,
+                                          disabledBackgroundColor: PLDesign
+                                              .primary
+                                              .withValues(alpha: 0.35),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(16),
                                           ),
                                         ),
-                                ),
-                              ],
-                            );
-                          },
-                        );
-                      },
-                    ),
+                                        child: _continuing
+                                            ? const SizedBox(
+                                                height: 22,
+                                                width: 22,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: Colors.white,
+                                                ),
+                                              )
+                                            : const Text(
+                                                'Continue',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 16,
+                                                ),
+                                              ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
                   ),
-              ],
-            ),
           ),
         ),
       ),
@@ -641,7 +798,9 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
 }
 
 class _EmptyChildrenHint extends StatelessWidget {
-  const _EmptyChildrenHint();
+  const _EmptyChildrenHint({required this.readOnlyShared});
+
+  final bool readOnlyShared;
 
   @override
   Widget build(BuildContext context) {
@@ -664,7 +823,9 @@ class _EmptyChildrenHint extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Add at least one child to continue',
+                  readOnlyShared
+                      ? 'No children found on this workspace yet.'
+                      : 'Add at least one child to continue',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.85),
                     fontSize: 17,
@@ -673,7 +834,9 @@ class _EmptyChildrenHint extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Use the form above. You need at least one child on file to finish setup.',
+                  readOnlyShared
+                      ? 'Ask your co-parent to add children, or contact support if this looks wrong.'
+                      : 'Use the form above. You need at least one child on file to finish setup.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.45),

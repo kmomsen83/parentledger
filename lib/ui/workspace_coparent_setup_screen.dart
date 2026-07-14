@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../design/design.dart';
 import '../onboarding/onboarding_steps.dart';
 import '../services/coparent_invite_code_service.dart';
+import '../services/invite_share_helper.dart';
 import 'invite_phone_sheet.dart';
 
 /// Co-parent connection: secure UUID token + Universal Link / native scheme (no Safari round-trip).
@@ -97,7 +97,13 @@ class _WorkspaceCoparentSetupScreenState
       inviterFirstName: name,
       invite: r,
     );
-    await Share.share(body);
+    if (!mounted) return;
+    await InviteShareHelper.shareWithClipboardFallback(
+      context,
+      body,
+      subject: 'ParentLedger co-parent invite',
+      showSnack: _snack,
+    );
   }
 
   Future<void> _continueOnboarding() async {
@@ -290,6 +296,7 @@ class _WorkspaceCoparentSetupScreenState
                                   : () => showInvitePhoneSheet(
                                         context,
                                         role: 'coparent',
+                                        reuseSecureInvite: _invite,
                                       ),
                               child: Text(
                                 'Invite by phone instead',

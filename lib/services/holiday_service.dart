@@ -146,6 +146,7 @@ class HolidayService {
   }) async {
     final ref = proposalsCol(caseId).doc();
     await ref.set(<String, dynamic>{
+      'id': ref.id,
       'caseId': caseId,
       'holidayId': holidayId,
       'proposedBy': proposedBy,

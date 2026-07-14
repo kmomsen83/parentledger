@@ -1,8 +1,32 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/child_model.dart';
+import '../utils/child_name_normalize.dart';
+
+/// Thrown when another child in the same case already has this normalized name.
+class DuplicateChildNameException implements Exception {}
 
 class ChildService {
 static final _db = FirebaseFirestore.instance;
+
+  /// Case-insensitive / whitespace-insensitive duplicate check (shared family).
+  static Future<bool> caseHasChildNamedNormalized(
+    String caseId,
+    String name, {
+    String? excludingChildId,
+  }) async {
+    final target = normalizeChildNameForDedupe(name);
+    if (target.isEmpty) return false;
+    final snap =
+        await _db.collection('cases').doc(caseId).collection('children').get();
+    for (final d in snap.docs) {
+      if (excludingChildId != null && d.id == excludingChildId) continue;
+      final existing = normalizeChildNameForDedupe(
+        (d.data()['name'] ?? '').toString(),
+      );
+      if (existing == target) return true;
+    }
+    return false;
+  }
 
 /// 🔥 WATCH CHILDREN (REALTIME)
 static Stream<List<ChildModel>> watchChildren(String caseId) {
@@ -44,24 +68,27 @@ String? school,
 String? grade,
 String? activities,
 }) async {
-final ref = _db
-.collection("cases")
-.doc(caseId)
-.collection("children")
-.doc();
+    if (await caseHasChildNamedNormalized(caseId, name)) {
+      throw DuplicateChildNameException();
+    }
+    final ref = _db
+        .collection("cases")
+        .doc(caseId)
+        .collection("children")
+        .doc();
 
-await ref.set({
-"name": name,
-"dob": Timestamp.fromDate(dob),
-"gender": gender,
-"school": school ?? "",
-"grade": grade ?? "",
-"activities": activities ?? "",
-"medicalNotes": medicalNotes ?? "",
-"createdAt": FieldValue.serverTimestamp(),
-"updatedAt": FieldValue.serverTimestamp(),
-});
-}
+    await ref.set({
+      "name": name,
+      "dob": Timestamp.fromDate(dob),
+      "gender": gender,
+      "school": school ?? "",
+      "grade": grade ?? "",
+      "activities": activities ?? "",
+      "medicalNotes": medicalNotes ?? "",
+      "createdAt": FieldValue.serverTimestamp(),
+      "updatedAt": FieldValue.serverTimestamp(),
+    });
+  }
 
 /// 🔥 SIMPLE ADD (FOR YOUR CURRENT UI)
 static Future<void> addChild({
@@ -89,22 +116,25 @@ required String grade,
 required String activities,
 required String medicalNotes,
 }) async {
-await _db
-.collection("cases")
-.doc(caseId)
-.collection("children")
-.doc(childId)
-.update({
-"name": name,
-"dob": Timestamp.fromDate(dob),
-"gender": gender,
-"school": school,
-"grade": grade,
-"activities": activities,
-"medicalNotes": medicalNotes,
-"updatedAt": FieldValue.serverTimestamp(),
-});
-}
+    if (await caseHasChildNamedNormalized(caseId, name, excludingChildId: childId)) {
+      throw DuplicateChildNameException();
+    }
+    await _db
+        .collection("cases")
+        .doc(caseId)
+        .collection("children")
+        .doc(childId)
+        .update({
+          "name": name,
+          "dob": Timestamp.fromDate(dob),
+          "gender": gender,
+          "school": school,
+          "grade": grade,
+          "activities": activities,
+          "medicalNotes": medicalNotes,
+          "updatedAt": FieldValue.serverTimestamp(),
+        });
+  }
 
 /// 🔥 PARTIAL UPDATE (THIS FIXES YOUR ERROR)
 static Future<void> updateChildPartial({

@@ -17,10 +17,7 @@ import 'package:flutter/foundation.dart'
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
-      throw UnsupportedError(
-        'DefaultFirebaseOptions have not been configured for web - '
-        'you can reconfigure this by running the FlutterFire CLI again.',
-      );
+      return web;
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
@@ -74,6 +71,17 @@ class DefaultFirebaseOptions {
     projectId: 'parentledger-prod',
     databaseURL: 'https://parentledger-prod-default-rtdb.firebaseio.com',
     storageBucket: 'parentledger-prod.firebasestorage.app',
+  );
+
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyCf__AkNoLem8waeP6ihOWz1rVNhBUcqzQ',
+    appId: '1:884928621500:web:c07f990f193547bc5899b9',
+    messagingSenderId: '884928621500',
+    projectId: 'parentledger-prod',
+    authDomain: 'parentledger-prod.firebaseapp.com',
+    databaseURL: 'https://parentledger-prod-default-rtdb.firebaseio.com',
+    storageBucket: 'parentledger-prod.firebasestorage.app',
+    measurementId: 'G-9H1PDTQSGF',
   );
 
 }

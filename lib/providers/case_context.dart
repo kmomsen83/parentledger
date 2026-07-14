@@ -4,8 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
-import 'package:purchases_flutter/purchases_flutter.dart';
-
 import '../models/user_role.dart';
 import '../services/firestore_fields.dart';
 import '../services/invite_service.dart';
@@ -335,6 +333,8 @@ class CaseContext extends ChangeNotifier {
         await RevenueCatService.logIn(user.uid);
       } catch (_) {}
 
+      unawaited(RevenueCatService.warmOfferingsCache());
+
       startupDiag('CaseContext.hydrate', 'ensureUserDoc');
       await _ensureUserDoc(user);
       startupDiag('CaseContext.hydrate', 'subscribeUserDoc');
@@ -540,7 +540,7 @@ class CaseContext extends ChangeNotifier {
 
     if (!isAttorney && _user != null) {
       try {
-        final info = await Purchases.getCustomerInfo();
+        final info = await RevenueCatService.customerInfo();
         await SubscriptionUserFirestoreSync
             .syncTrialConsumptionFromCustomerInfo(
           info,

@@ -72,13 +72,19 @@ class CaseDocumentService {
     final fileUrl = await storageRef.getDownloadURL();
 
     final noteStr = notes?.trim() ?? '';
+    // Map the internal role used by the UI to the canonical value the
+    // Firestore rules expect on `cases/{caseId}/documents/{docId}.role`
+    // (`'coparent'` for parents, `'attorney'` for counsel).
+    final canonicalRole = uploaderRole == 'attorney' ? 'attorney' : 'coparent';
     final payload = <String, dynamic>{
       'caseId': caseId,
       'fileUrl': fileUrl,
       'fileName': safeName,
       'title': trimmedTitle,
       'uploadedBy': user.uid,
+      'role': canonicalRole,
       'uploaderRole': uploaderRole,
+      'storagePath': storageRef.fullPath,
       'category': category.firestoreValue,
       'immutable': true,
       'createdAt': FieldValue.serverTimestamp(),

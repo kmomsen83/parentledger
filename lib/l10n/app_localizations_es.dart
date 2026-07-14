@@ -2036,13 +2036,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get loadingPlans_legal => 'Loading plans…';
 
   @override
-  String get plansUnavailable_neutral => 'Plans unavailable';
+  String get plansUnavailable_neutral =>
+      'No pudimos conectar con la App Store en este momento. Puedes continuar e intentar las suscripciones más tarde.';
 
   @override
-  String get plansUnavailable_professional => 'Plans unavailable';
+  String get plansUnavailable_professional =>
+      'No pudimos conectar con la App Store en este momento. Puedes continuar e intentar las suscripciones más tarde.';
 
   @override
-  String get plansUnavailable_legal => 'Plans unavailable';
+  String get plansUnavailable_legal =>
+      'No pudimos conectar con la App Store en este momento. Puedes continuar e intentar las suscripciones más tarde.';
 
   @override
   String get weCouldntLoadPlansFrom_neutral =>
@@ -2464,13 +2467,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Phone is required for secure invite acceptance. We never send a message without your confirmation.';
 
   @override
-  String get sendInvite_neutral => 'Send invite';
+  String get sendInvite_neutral => 'Enviar invitación';
 
   @override
-  String get sendInvite_professional => 'Send invite';
+  String get sendInvite_professional => 'Enviar invitación';
 
   @override
-  String get sendInvite_legal => 'Send invite';
+  String get sendInvite_legal => 'Enviar invitación';
 
   @override
   String get startupFailureBody_neutral =>
@@ -3815,13 +3818,74 @@ class AppLocalizationsEs extends AppLocalizations {
   String get profilePhotoUpdated_legal => 'Profile Photo Updated';
 
   @override
-  String get uploadFailed_neutral => 'Upload Failed';
+  String get uploadFailed_neutral =>
+      'No se pudo usar esa foto. Prueba con otra imagen.';
 
   @override
-  String get uploadFailed_professional => 'Upload Failed';
+  String get uploadFailed_professional =>
+      'No se pudo usar esa foto. Prueba con otra imagen.';
 
   @override
-  String get uploadFailed_legal => 'Upload Failed';
+  String get uploadFailed_legal =>
+      'No se pudo usar esa foto. Prueba con otra imagen.';
+
+  @override
+  String get photoUploadFailed_neutral =>
+      'No se pudo subir la foto. Inténtalo de nuevo.';
+
+  @override
+  String get photoUploadFailed_professional =>
+      'No se pudo subir la foto. Inténtalo de nuevo.';
+
+  @override
+  String get photoUploadFailed_legal =>
+      'No se pudo subir la foto. Inténtalo de nuevo.';
+
+  @override
+  String get photoUploadTimeout_neutral =>
+      'La subida está tardando demasiado. Comprueba tu conexión e inténtalo de nuevo.';
+
+  @override
+  String get photoUploadTimeout_professional =>
+      'La subida está tardando demasiado. Comprueba tu conexión e inténtalo de nuevo.';
+
+  @override
+  String get photoUploadTimeout_legal =>
+      'La subida está tardando demasiado. Comprueba tu conexión e inténtalo de nuevo.';
+
+  @override
+  String get billingPlansHeadline_neutral => 'Suscripciones no disponibles';
+
+  @override
+  String get billingPlansHeadline_professional =>
+      'Suscripciones no disponibles';
+
+  @override
+  String get billingPlansHeadline_legal => 'Suscripciones no disponibles';
+
+  @override
+  String get billingStoreUnavailableBody_neutral =>
+      'No pudimos conectar con la App Store en este momento. Puedes continuar e intentar las suscripciones más tarde.';
+
+  @override
+  String get billingStoreUnavailableBody_professional =>
+      'No pudimos conectar con la App Store en este momento. Puedes continuar e intentar las suscripciones más tarde.';
+
+  @override
+  String get billingStoreUnavailableBody_legal =>
+      'No pudimos conectar con la App Store en este momento. Puedes continuar e intentar las suscripciones más tarde.';
+
+  @override
+  String get billingOfferingsOfflineCaption_neutral =>
+      'Comprueba tu conexión a internet e inténtalo de nuevo.';
+
+  @override
+  String get billingOfferingsOfflineCaption_professional =>
+      'Comprueba tu conexión a internet e inténtalo de nuevo.';
+
+  @override
+  String get billingOfferingsOfflineCaption_legal =>
+      'Comprueba tu conexión a internet e inténtalo de nuevo.';
 
   @override
   String get couldNotOpenSubscriptionSettings_neutral =>
@@ -4495,4 +4559,106 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get uxToneLegalOption_legal => 'Redacción orientada al tribunal';
+
+  @override
+  String get deleteAccountTileTitle_neutral => 'Eliminar cuenta';
+
+  @override
+  String get deleteAccountTileTitle_professional => 'Eliminar cuenta';
+
+  @override
+  String get deleteAccountTileTitle_legal => 'Eliminar cuenta';
+
+  @override
+  String get deleteAccountTileSubtitle_neutral =>
+      'Eliminar permanentemente su perfil e inicio de sesión';
+
+  @override
+  String get deleteAccountTileSubtitle_professional =>
+      'Eliminar permanentemente el acceso al espacio de trabajo y su perfil';
+
+  @override
+  String get deleteAccountTileSubtitle_legal =>
+      'Eliminar permanentemente las credenciales y el registro de perfil';
+
+  @override
+  String get deleteAccountWarnTitle_neutral => '¿Eliminar su cuenta?';
+
+  @override
+  String get deleteAccountWarnTitle_professional => '¿Eliminar su cuenta?';
+
+  @override
+  String get deleteAccountWarnTitle_legal => '¿Eliminar cuenta?';
+
+  @override
+  String get deleteAccountWarnBody_neutral =>
+      'Si elimina su cuenta, perderá el acceso a ParentLedger. Se eliminará su inicio de sesión, su perfil y los datos vinculados que guardamos para usted, y no se puede deshacer. Los registros del caso compartidos pueden conservarse para otros participantes cuando el producto mantiene un archivo compartido.';
+
+  @override
+  String get deleteAccountWarnBody_professional =>
+      'Eliminar su cuenta quita su inicio de sesión y el perfil y los datos de cuenta que mantenemos para usted. Perderá el acceso a este espacio de trabajo. Esta acción no se puede deshacer. Los registros conservados para otros participantes en un asunto compartido pueden seguir existiendo cuando corresponda.';
+
+  @override
+  String get deleteAccountWarnBody_legal =>
+      'La eliminación de la cuenta quita su credencial de autenticación y el perfil de usuario y los datos vinculados a la cuenta bajo su identificador de usuario. El acceso a esta aplicación finaliza. La operación es irreversible. Los registros del asunto conservados para otros participantes autorizados pueden permanecer cuando el producto preserva un registro compartido.';
+
+  @override
+  String get deleteAccountContinueButton_neutral => 'Continuar';
+
+  @override
+  String get deleteAccountContinueButton_professional => 'Continuar';
+
+  @override
+  String get deleteAccountContinueButton_legal => 'Continuar';
+
+  @override
+  String get deleteAccountFinalTitle_neutral => 'Confirmación final';
+
+  @override
+  String get deleteAccountFinalTitle_professional => 'Confirmación final';
+
+  @override
+  String get deleteAccountFinalTitle_legal => 'Confirmación final';
+
+  @override
+  String get deleteAccountFinalBody_neutral =>
+      'Pulse Eliminar cuenta solo si está seguro. Se cerrará la sesión inmediatamente después de eliminar la cuenta.';
+
+  @override
+  String get deleteAccountFinalBody_professional =>
+      'Pulse Eliminar cuenta solo si desea eliminar su cuenta. Se cerrará la sesión en cuanto termine la eliminación.';
+
+  @override
+  String get deleteAccountFinalBody_legal =>
+      'Confirme solo si desea eliminar esta cuenta. Se cerrará la sesión al completarse.';
+
+  @override
+  String get deleteAccountFinalButton_neutral => 'Eliminar cuenta';
+
+  @override
+  String get deleteAccountFinalButton_professional => 'Eliminar cuenta';
+
+  @override
+  String get deleteAccountFinalButton_legal => 'Eliminar cuenta';
+
+  @override
+  String get deleteAccountFailed_neutral =>
+      'No se pudo eliminar la cuenta. Inténtelo de nuevo o contacte con soporte.';
+
+  @override
+  String get deleteAccountFailed_professional =>
+      'Falló la eliminación de la cuenta. Compruebe la conexión o contacte con soporte.';
+
+  @override
+  String get deleteAccountFailed_legal =>
+      'No se pudo completar la eliminación de la cuenta. Reintente o contacte con soporte.';
+
+  @override
+  String get deleteAccountInProgress_neutral => 'Eliminando su cuenta…';
+
+  @override
+  String get deleteAccountInProgress_professional => 'Eliminando su cuenta…';
+
+  @override
+  String get deleteAccountInProgress_legal => 'Eliminando su cuenta…';
 }

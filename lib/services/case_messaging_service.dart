@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import 'ai_service.dart';
 import '../models/case_event.dart';
@@ -11,6 +13,7 @@ import 'case_paths.dart';
 import 'case_thread_catalog.dart';
 import 'crashlytics_service.dart';
 import 'custody_risk_insights_service.dart';
+import 'messaging_flow_telemetry.dart';
 import 'notification_service.dart';
 import 'message_text_formatter.dart';
 import '../models/user_role.dart';
@@ -143,6 +146,35 @@ class CaseMessagingService {
   ///
   /// When [toneClassification] is provided (e.g. after a pre-send UI check), it is
   /// used for [legalFlag] and the model is not called again for this send.
+  static String _messageDocPath(
+    String caseId,
+    String conversationId,
+    String messageId,
+  ) =>
+      'cases/$caseId/conversations/$conversationId/messages/$messageId';
+
+  static String _userFacingSendError(Object error) {
+    if (error is FirebaseException) {
+      switch (error.code) {
+        case 'permission-denied':
+          return 'You do not have permission to send messages in this workspace. '
+              'Try signing out and back in, or contact support.';
+        case 'unavailable':
+        case 'deadline-exceeded':
+          return 'Network or server timeout. Check your connection and try again.';
+        case 'unauthenticated':
+          return 'Sign in again to send messages.';
+      }
+      final msg = error.message?.trim();
+      if (msg != null && msg.isNotEmpty) return msg;
+    }
+    if (error is StateError) {
+      return error.message;
+    }
+    return 'Could not send your message. Please try again.';
+  }
+
+  /// Throws [FirebaseException], [StateError], or [Exception] with a user-facing message.
   static Future<void> sendTextMessage({
     required String caseId,
     required String conversationId,
@@ -150,8 +182,16 @@ class CaseMessagingService {
     List<Map<String, dynamic>>? attachments,
     Map<String, dynamic>? toneClassification,
   }) async {
+    final trimmedCaseId = caseId.trim();
+    final trimmedConvId = conversationId.trim();
+    if (trimmedCaseId.isEmpty || trimmedConvId.isEmpty) {
+      throw StateError('Workspace is not ready for messaging yet.');
+    }
+
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw StateError('Not signed in');
+    if (user == null) {
+      throw StateError('Sign in to send messages.');
+    }
 
     if (await UserRoleService.currentRole() == UserRole.attorney) {
       throw StateError('Attorney accounts have read-only access to messages.');
@@ -160,23 +200,77 @@ class CaseMessagingService {
     final formatted = MessageTextFormatter.formatProfessionalMessage(text);
     if (formatted.isEmpty) throw StateError('Message is empty');
 
-    final caseSnap = await _db.collection('cases').doc(caseId).get();
-    final members = List<String>.from(caseSnap.data()?['memberIds'] ?? []);
+    MessagingFlowTelemetry.event(
+      'send_message_started',
+      context: {
+        'uid': user.uid,
+        'workspace_id': trimmedCaseId,
+        'conversation_id': trimmedConvId,
+      },
+    );
 
-    final tone = toneClassification ??
-        await AiService.classifyCoParentMessage(formatted);
+    Map<String, dynamic> caseData;
+    try {
+      final caseSnap = await _db.collection('cases').doc(trimmedCaseId).get();
+      if (!caseSnap.exists) {
+        throw StateError('Workspace not found.');
+      }
+      caseData = caseSnap.data() ?? {};
+    } on FirebaseException catch (e, st) {
+      await MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: user.uid,
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        phase: 'load_case',
+      );
+      throw Exception(_userFacingSendError(e));
+    }
+
+    final members = List<String>.from(caseData['memberIds'] ?? <dynamic>[]);
+    final parents = List<String>.from(caseData['parents'] ?? <dynamic>[]);
+    final participants = List<String>.from(caseData['participants'] ?? <dynamic>[]);
+    final roster = participants.isNotEmpty
+        ? participants
+        : (members.isNotEmpty ? members : parents);
+    if (roster.isNotEmpty && !roster.contains(user.uid)) {
+      if (kDebugMode) {
+        developer.log(
+          'sendTextMessage: uid not in case roster memberIds=$members participants=$participants',
+          name: 'MessagingFlow',
+        );
+      }
+    }
+
+    Map<String, dynamic> tone;
+    try {
+      tone = toneClassification ??
+          await AiService.classifyCoParentMessage(formatted);
+    } catch (e, st) {
+      await MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: user.uid,
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        phase: 'tone_classify',
+      );
+      tone = const <String, dynamic>{};
+    }
+
     final legalFlag = _legalFlagFromTone(tone);
-    final msgRef = messagesRef(caseId, conversationId).doc();
+    final msgRef = messagesRef(trimmedCaseId, trimmedConvId).doc();
+    final path = _messageDocPath(trimmedCaseId, trimmedConvId, msgRef.id);
 
     final preview = formatted.length > 140
         ? '${formatted.substring(0, 140)}…'
         : formatted;
 
-    await msgRef.set(<String, dynamic>{
+    final payload = <String, dynamic>{
       'text': formatted,
       'senderId': user.uid,
       'createdAt': FieldValue.serverTimestamp(),
-      'editedAt': null,
       'isRead': false,
       'type': 'text',
       'attachments': attachments ?? <Map<String, dynamic>>[],
@@ -185,18 +279,49 @@ class CaseMessagingService {
       'important': false,
       'markedAsEvidence': false,
       if (legalFlag != null) 'legalFlag': legalFlag,
-    });
+    };
+
+    try {
+      await msgRef.set(payload);
+    } on FirebaseException catch (e, st) {
+      await MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: user.uid,
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        firestorePath: path,
+        phase: 'message_create',
+      );
+      if (kDebugMode) {
+        developer.log(
+          'message write rejected path=$path code=${e.code} message=${e.message}',
+          name: 'MessagingFlow',
+        );
+      }
+      throw Exception(_userFacingSendError(e));
+    }
+
+    MessagingFlowTelemetry.event(
+      'send_message_write_ok',
+      context: {
+        'uid': user.uid,
+        'workspace_id': trimmedCaseId,
+        'conversation_id': trimmedConvId,
+        'firestore_path': path,
+      },
+    );
 
     try {
       await EventLoggerService.logEventForActor(
-        caseId: caseId,
+        caseId: trimmedCaseId,
         type: CaseEventTypes.message,
         title: legalFlag != null ? 'Message sent (flagged)' : 'Message sent',
         description: formatted,
         actorId: user.uid,
         metadata: <String, dynamic>{
           'messageId': msgRef.id,
-          'conversationId': conversationId,
+          'conversationId': trimmedConvId,
           'preview': formatted.length > 50
               ? formatted.substring(0, 50)
               : formatted,
@@ -205,32 +330,56 @@ class CaseMessagingService {
         },
       );
     } catch (e, st) {
-      await msgRef.delete();
-      await CrashlyticsService.recordError(
-        e,
-        st,
-        reason: 'case_event ledger failed after message write',
+      // Message is the user-visible record; ledger is audit — never roll back the bubble.
+      await MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: user.uid,
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        firestorePath: path,
+        phase: 'ledger_log',
       );
-      rethrow;
+      if (kDebugMode) {
+        developer.log(
+          'ledger log failed after message write path=$path — message kept',
+          name: 'MessagingFlow',
+          error: e,
+          stackTrace: st,
+        );
+      }
     }
 
-    await conversationRef(caseId, conversationId).set(
-      <String, dynamic>{
-        'caseId': caseId,
-        'title': CaseThreadCatalog.defaultTitleForId(conversationId),
-        'memberIds': members.isNotEmpty ? members : <String>[user.uid],
+    try {
+      await conversationRef(trimmedCaseId, trimmedConvId).set(
+        <String, dynamic>{
+          'caseId': trimmedCaseId,
+          'title': CaseThreadCatalog.defaultTitleForId(trimmedConvId),
+          'memberIds': members.isNotEmpty ? members : <String>[user.uid],
         'lastMessagePreview': preview,
-        'lastSenderId': user.uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
-    );
+          'lastSenderId': user.uid,
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+    } on FirebaseException catch (e, st) {
+      await MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: user.uid,
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        firestorePath: path,
+        phase: 'conversation_envelope',
+      );
+      throw Exception(_userFacingSendError(e));
+    }
 
     try {
       await NotificationService.notifyMessageSent(
-        caseId: caseId,
+        caseId: trimmedCaseId,
         senderId: user.uid,
-        conversationId: conversationId,
+        conversationId: trimmedConvId,
         messageId: msgRef.id,
         preview: preview,
       );
@@ -241,7 +390,7 @@ class CaseMessagingService {
     if (legalFlag != null) {
       try {
         await NotificationService.notifyCounselFlaggedMessage(
-          caseId: caseId,
+          caseId: trimmedCaseId,
           legalFlag: legalFlag,
           preview: preview,
         );
@@ -254,17 +403,37 @@ class CaseMessagingService {
       }
     }
 
-    await CaseParticipantService.ensureParticipant(
-      caseId: caseId,
-      userId: user.uid,
-    );
-    await CaseParticipantService.incrementUnreadForOthers(
-      caseId: caseId,
-      senderId: user.uid,
-      conversationId: conversationId,
+    try {
+      await CaseParticipantService.ensureParticipant(
+        caseId: trimmedCaseId,
+        userId: user.uid,
+      );
+      await CaseParticipantService.incrementUnreadForOthers(
+        caseId: trimmedCaseId,
+        senderId: user.uid,
+        conversationId: trimmedConvId,
+      );
+    } catch (e, st) {
+      await MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: user.uid,
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        phase: 'participant_unread',
+      );
+    }
+
+    MessagingFlowTelemetry.event(
+      'send_message_success',
+      context: {
+        'uid': user.uid,
+        'workspace_id': trimmedCaseId,
+        'conversation_id': trimmedConvId,
+      },
     );
 
-    unawaited(CustodyRiskInsightsService.refresh(caseId));
+    unawaited(CustodyRiskInsightsService.refresh(trimmedCaseId));
   }
 
   /// Recipient marks inbound messages as read (isRead = recipient has opened thread).

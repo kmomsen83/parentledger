@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 import 'dart:ui' show ImageFilter;
 
 import 'package:cloud_functions/cloud_functions.dart';
@@ -16,6 +15,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../design/design.dart';
 import '../../providers/case_context.dart';
 import '../../services/revenuecat_service.dart';
+import '../../services/subscription_navigation_service.dart';
+import '../../util/platform_detect.dart';
 import '../../util/store_subscription_links.dart';
 
 class RefundHelpScreen extends StatefulWidget {
@@ -30,15 +31,16 @@ class _RefundHelpScreenState extends State<RefundHelpScreen> {
   final _noteFocus = FocusNode();
   bool _loadingSupport = false;
   bool _loadingPlay = false;
+  bool _loadingResubscribe = false;
   Future<CustomerInfo?>? _customerInfoFuture;
 
   FirebaseAnalytics get _analytics => FirebaseAnalytics.instance;
 
-  static const String _supportEmail = 'support@parentledgerinfo.com';
+  static const String _supportEmail = 'support@parentledger.org';
 
   _RefundText _t(BuildContext context) {
     final lang = Localizations.localeOf(context).languageCode.toLowerCase();
-    final apple = Platform.isIOS;
+    final apple = isIOSPlatform;
     return lang == 'es'
         ? _RefundText.es(apple: apple)
         : _RefundText.en(apple: apple);
@@ -60,7 +62,7 @@ class _RefundHelpScreenState extends State<RefundHelpScreen> {
 
   Future<CustomerInfo?> _loadCustomerInfoSafe() async {
     try {
-      return await Purchases.getCustomerInfo();
+      return await RevenueCatService.customerInfo();
     } catch (_) {
       return null;
     }
@@ -77,6 +79,27 @@ class _RefundHelpScreenState extends State<RefundHelpScreen> {
     try {
       await HapticFeedback.lightImpact();
     } catch (_) {}
+  }
+
+  bool _hasActiveProEntitlement(CustomerInfo? info) {
+    if (info == null) return false;
+    return info.entitlements.active
+        .containsKey(RevenueCatService.proEntitlementId);
+  }
+
+  Future<void> _openResubscribe() async {
+    if (_loadingResubscribe) return;
+    if (context.read<CaseContext>().isAttorney) return;
+    await _hapticLight();
+    if (!mounted) return;
+    setState(() => _loadingResubscribe = true);
+    try {
+      await _analytics.logEvent(name: 'refund_resubscribe_opened');
+      if (!mounted) return;
+      await SubscriptionNavigationService.openManagePlan(context);
+    } finally {
+      if (mounted) setState(() => _loadingResubscribe = false);
+    }
   }
 
   Future<void> openStoreSubscriptions() async {
@@ -119,7 +142,7 @@ class _RefundHelpScreenState extends State<RefundHelpScreen> {
     final user = FirebaseAuth.instance.currentUser;
     final note = _noteController.text.trim();
     final appInfo = await PackageInfo.fromPlatform();
-    final platform = Platform.operatingSystem;
+    final platform = platformOperatingSystem;
     final userEmail = user?.email ?? '';
     final userId = user?.uid ?? '';
     final fallbackBody =
@@ -318,6 +341,37 @@ class _RefundHelpScreenState extends State<RefundHelpScreen> {
                                 const SizedBox(height: 14),
                                 _PolicyCard(t: t, textScaler: textScaler),
                                 const SizedBox(height: 20),
+                                FutureBuilder<CustomerInfo?>(
+                                  future: _customerInfoFuture,
+                                  builder: (context, snap) {
+                                    final info = snap.data;
+                                    final showResubscribe = !cx.isAttorney &&
+                                        !_hasActiveProEntitlement(info);
+                                    if (!showResubscribe) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        _PrimaryStoreButton(
+                                          loading: _loadingResubscribe,
+                                          label: t.resubscribeCta,
+                                          onTap: _openResubscribe,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          t.resubscribeHint,
+                                          style: PLDesign.caption.copyWith(
+                                            height: 1.4,
+                                            color: PLDesign.textMuted,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 16),
+                                      ],
+                                    );
+                                  },
+                                ),
                                 _PrimaryStoreButton(
                                   loading: _loadingPlay,
                                   label: t.openSubscriptionSettings,
@@ -1013,6 +1067,8 @@ class _RefundText {
     required this.explainer,
     required this.policyCard,
     required this.openSubscriptionSettings,
+    required this.resubscribeCta,
+    required this.resubscribeHint,
     required this.helpAfterStore,
     required this.noteLabel,
     required this.noteHint,
@@ -1050,6 +1106,8 @@ class _RefundText {
   final String explainer;
   final String policyCard;
   final String openSubscriptionSettings;
+  final String resubscribeCta;
+  final String resubscribeHint;
   final String helpAfterStore;
   final String noteLabel;
   final String noteHint;
@@ -1095,6 +1153,9 @@ class _RefundText {
         openSubscriptionSettings: apple
             ? 'Open App Store subscriptions'
             : 'Open Play Store subscriptions',
+        resubscribeCta: 'View membership plans',
+        resubscribeHint:
+            'Choose monthly or yearly billing to resubscribe. Use Restore purchases on the next screen only if you already paid on this Apple ID.',
         helpAfterStore:
             'Need additional help? Our support team is here to assist you.',
         noteLabel: 'Message for support (optional)',
@@ -1106,7 +1167,7 @@ class _RefundText {
         supportRequestSent:
             'We received your message. Our team will follow up shortly.',
         supportRequestFailed:
-            'Something went wrong. Please email support@parentledgerinfo.com',
+            'Something went wrong. Please email support@parentledger.org',
         confirmTitle: apple ? 'Open App Store?' : 'Open Google Play?',
         confirmBody: apple
             ? 'You’ll leave ParentLedger to open Apple’s subscription management. You can request a refund there if eligible.'
@@ -1148,6 +1209,9 @@ class _RefundText {
         openSubscriptionSettings: apple
             ? 'Abrir suscripciones del App Store'
             : 'Abrir suscripciones de Google Play',
+        resubscribeCta: 'Ver planes de membresía',
+        resubscribeHint:
+            'Elige facturación mensual o anual para volver a suscribirte. Usa Restaurar compras en la siguiente pantalla solo si ya pagaste con este Apple ID.',
         helpAfterStore:
             '¿Necesitas más ayuda? Nuestro equipo de soporte está aquí para asistirte.',
         noteLabel: 'Mensaje para soporte (opcional)',
@@ -1158,7 +1222,7 @@ class _RefundText {
             : 'No se pudo abrir Google Play. Abriendo en el navegador.',
         supportRequestSent: 'Recibimos tu mensaje. Te responderemos pronto.',
         supportRequestFailed:
-            'Algo salió mal. Escribe a support@parentledgerinfo.com',
+            'Algo salió mal. Escribe a support@parentledger.org',
         confirmTitle: apple ? '¿Abrir App Store?' : '¿Abrir Google Play?',
         confirmBody: apple
             ? 'Saldrás de ParentLedger para abrir la gestión de suscripciones de Apple. Allí podrás solicitar un reembolso si aplica.'

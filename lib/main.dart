@@ -14,6 +14,7 @@ import 'ui/attorney/attorney_dashboard_screen.dart';
 import 'ui/dashboard_screen.dart';
 import 'ui/help_center_screen.dart';
 import 'ui/route_case_guard.dart';
+import 'app_router.dart';
 import 'ui/splash_screen.dart';
 import 'firebase_options.dart';
 import 'providers/case_context.dart';
@@ -28,6 +29,9 @@ import 'services/subscription_service.dart';
 import 'services/crashlytics_service.dart';
 import 'services/push_notification_service.dart';
 import 'startup_diag.dart';
+
+/// Web-only: [Firebase.apps] before [Firebase.initializeApp] can hang in Firefox.
+bool _webFirebaseInitialized = false;
 
 /// Always logs to console during Firebase bootstrap so failures are visible in `flutter run`.
 void _firebaseBootstrapLog(String message) {
@@ -60,18 +64,32 @@ Future<void> _initializeFirebase() async {
   const initTimeout = Duration(seconds: 45);
 
   _firebaseBootstrapLog('_initializeFirebase() start');
-  _firebaseBootstrapLog(
-    'Firebase.apps.length (before init)=${Firebase.apps.length}',
-  );
-  for (final app in Firebase.apps) {
-    _firebaseBootstrapLog('existing FirebaseApp name="${app.name}" options.appId=${app.options.appId}');
-  }
 
-  if (Firebase.apps.isNotEmpty) {
+  if (kIsWeb) {
+    if (_webFirebaseInitialized) {
+      _firebaseBootstrapLog(
+        'Skipping Firebase.initializeApp — web single-init guard',
+      );
+      return;
+    }
     _firebaseBootstrapLog(
-      'Skipping Firebase.initializeApp — already initialized (single-init guard)',
+      'Web: skipping pre-init Firebase.apps probe (Firefox-safe)',
     );
-    return;
+  } else {
+    _firebaseBootstrapLog(
+      'Firebase.apps.length (before init)=${Firebase.apps.length}',
+    );
+    for (final app in Firebase.apps) {
+      _firebaseBootstrapLog(
+        'existing FirebaseApp name="${app.name}" options.appId=${app.options.appId}',
+      );
+    }
+    if (Firebase.apps.isNotEmpty) {
+      _firebaseBootstrapLog(
+        'Skipping Firebase.initializeApp — already initialized (single-init guard)',
+      );
+      return;
+    }
   }
 
   _logDefaultFirebaseOptionsSnapshot();
@@ -91,17 +109,25 @@ Future<void> _initializeFirebase() async {
           initTimeout,
         ),
       );
-      _firebaseBootstrapLog(
-        'Firebase.initializeApp() SUCCESS — '
-        'Firebase.apps.length=${Firebase.apps.length}',
-      );
-      if (Firebase.apps.isNotEmpty) {
+      if (kIsWeb) {
+        _webFirebaseInitialized = true;
+      }
+      _firebaseBootstrapLog('Firebase.initializeApp() SUCCESS');
+      if (!kIsWeb && Firebase.apps.isNotEmpty) {
         _firebaseBootstrapLog(
           'default app: ${Firebase.app().name} appId=${Firebase.app().options.appId}',
         );
       }
-      await CrashlyticsService.bootstrap();
-      await AppCheckBootstrap.activateIfNeeded();
+      try {
+        await CrashlyticsService.bootstrap();
+      } catch (e, st) {
+        _firebaseBootstrapLog('Crashlytics bootstrap skipped/failed: $e\n$st');
+      }
+      try {
+        await AppCheckBootstrap.activateIfNeeded();
+      } catch (e, st) {
+        _firebaseBootstrapLog('App Check bootstrap skipped/failed: $e\n$st');
+      }
       startupDiag('_initializeFirebase', 'success');
       return;
     } catch (e, st) {
@@ -141,6 +167,15 @@ Future<void> _initializeFirebase() async {
 
 /// Ensures one frame is flushed before [Firebase.initializeApp] so the Android
 /// FlutterFirebaseCore plugin channel is attached (mitigates `channel-error`).
+String _startupErrorMessage(Object? error) {
+  if (error == null) {
+    return 'Could not initialize Firebase. Tap retry.';
+  }
+  final raw = error.toString().trim();
+  final short = raw.length > 280 ? '${raw.substring(0, 280)}…' : raw;
+  return 'Could not initialize Firebase.\n\n$short';
+}
+
 Future<void> _initializeFirebaseAfterFirstFrame() async {
   await WidgetsBinding.instance.endOfFrame;
   _firebaseBootstrapLog(
@@ -213,8 +248,8 @@ class _StartupGateAppState extends State<_StartupGateApp> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Could not initialize Firebase. Tap retry.',
+                      Text(
+                        _startupErrorMessage(snapshot.error),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 16),
@@ -222,6 +257,16 @@ class _StartupGateAppState extends State<_StartupGateApp> {
                         onPressed: _retry,
                         child: const Text('Retry'),
                       ),
+                      if (kIsWeb) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Try a hard refresh (Ctrl+Shift+R or Cmd+Shift+R), '
+                          'another browser (Chrome, Firefox, Safari, Edge), '
+                          'or clear site data for parentledger.org.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -244,12 +289,14 @@ class AppBootstrap extends StatefulWidget {
 }
 
 class _AppBootstrapState extends State<AppBootstrap> {
+  late final Future<void> _servicesReady;
+
   @override
   void initState() {
     super.initState();
-    startupDiag('AppBootstrap', 'initState → RC + invites (async)');
+    startupDiag('AppBootstrap', 'initState → RC configure then providers');
     PushNotificationService.start();
-    unawaited(_initializeNonFirebaseServices());
+    _servicesReady = _initializeNonFirebaseServices();
   }
 
   Future<void> _initializeNonFirebaseServices() async {
@@ -263,9 +310,16 @@ class _AppBootstrapState extends State<AppBootstrap> {
       }
     }
 
+    // Must complete before [SubscriptionService.start] or any Purchases.* call.
     try {
       await RevenueCatService.configure();
+      startupDiag('AppBootstrap', 'RevenueCat configure OK');
     } catch (e, st) {
+      await CrashlyticsService.recordError(
+        e,
+        st,
+        reason: 'revenuecat_configure_startup',
+      );
       debugPrint('RevenueCat configure failed: $e\n$st');
     }
 
@@ -282,7 +336,18 @@ class _AppBootstrapState extends State<AppBootstrap> {
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
+    return FutureBuilder<void>(
+      future: _servicesReady,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            ),
+          );
+        }
+        return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => TonePreference()),
         ChangeNotifierProvider(
@@ -309,6 +374,8 @@ class _AppBootstrapState extends State<AppBootstrap> {
         ),
       ],
       child: const ParentLedgerApp(),
+        );
+      },
     );
   }
 }
@@ -361,7 +428,7 @@ class _ParentLedgerAppState extends State<ParentLedgerApp> {
         }
         return supportedLocales.first;
       },
-      home: const SplashScreen(),
+      home: kIsWeb ? const AppRouter() : const SplashScreen(),
       routes: <String, WidgetBuilder>{
         '/help': (_) => const HelpCenterScreen(),
         '/dashboard': (_) => const RoleAwareHomeDashboard(),

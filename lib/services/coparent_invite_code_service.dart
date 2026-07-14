@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import 'invite_callable_utils.dart';
@@ -67,14 +69,22 @@ class CoparentInviteCodeService {
   }
 
   /// Creates a new pending invite; returns HTTPS path URL + native deep link (no query params).
-  static Future<CoparentInviteLinkResult> createInviteCode() async {
+  /// When [recipientPhoneE164] is set, only that Firebase Auth phone may validate/accept the invite.
+  static Future<CoparentInviteLinkResult> createInviteCode({
+    String? recipientPhoneE164,
+  }) async {
     final callable = _functions.httpsCallable(
       'createCoparentInviteCode',
       options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
     );
     late final Map<String, dynamic> map;
     try {
-      final result = await callable.call(<String, dynamic>{});
+      final payload = <String, dynamic>{};
+      final p = recipientPhoneE164?.trim();
+      if (p != null && p.isNotEmpty) {
+        payload['recipientPhoneE164'] = p;
+      }
+      final result = await callable.call(payload);
       map = InviteCallableUtils.normalizeData(result.data);
     } on FirebaseFunctionsException catch (e, st) {
       developer.log(
@@ -123,11 +133,6 @@ class CoparentInviteCodeService {
     _rejectBadUniversalLink(universalLink, token);
     _rejectBadDeepLink(deepLink, token);
 
-    // ignore: avoid_print
-    print('Invite token: $token');
-    // ignore: avoid_print
-    print('Universal link: $universalLink');
-
     return CoparentInviteLinkResult(
       token: token,
       universalLink: universalLink,
@@ -136,8 +141,55 @@ class CoparentInviteCodeService {
     );
   }
 
+  static Future<void> setCoparentInviteRecipientPhone({
+    required String token,
+    required String recipientPhoneE164,
+  }) async {
+    final callable = _functions.httpsCallable(
+      'setCoparentInviteRecipientPhone',
+      options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+    );
+    try {
+      await callable.call(<String, dynamic>{
+        'token': token,
+        'recipientPhoneE164': recipientPhoneE164.trim(),
+      });
+    } on FirebaseFunctionsException catch (e, st) {
+      developer.log(
+        'setCoparentInviteRecipientPhone failed ${e.code} ${e.message}',
+        name: 'InviteFlow',
+        error: e,
+        stackTrace: st,
+      );
+      throw Exception(InviteCallableUtils.userMessageFor(e));
+    }
+  }
+
+  static Future<void> revokeCoparentInviteBySender(String token) async {
+    final callable = _functions.httpsCallable(
+      'revokeCoparentInviteBySender',
+      options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+    );
+    try {
+      await callable.call(<String, dynamic>{'token': token});
+    } on FirebaseFunctionsException catch (e, st) {
+      developer.log(
+        'revokeCoparentInviteBySender failed ${e.code} ${e.message}',
+        name: 'InviteFlow',
+        error: e,
+        stackTrace: st,
+      );
+      throw Exception(InviteCallableUtils.userMessageFor(e));
+    }
+  }
+
   /// Legacy short codes (`coparentInviteCodes`) — manual entry fallback only.
   static Future<AcceptCoparentCodeResult> acceptCode(String rawCode) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw Exception('Sign in to use this invite code.');
+    }
+
     final normalized =
         rawCode.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
     if (normalized.length < 6 || normalized.length > 8) {
@@ -147,13 +199,34 @@ class CoparentInviteCodeService {
       'acceptCoparentInviteCode',
       options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
     );
-    final result = await callable.call(<String, dynamic>{'code': normalized});
-    final map = InviteCallableUtils.normalizeData(result.data);
-    return AcceptCoparentCodeResult(
-      ok: map['ok'] == true,
-      alreadyMember: map['alreadyMember'] == true,
-      caseId: map['caseId']?.toString(),
-    );
+    try {
+      final result = await callable
+          .call(<String, dynamic>{'code': normalized})
+          .timeout(const Duration(seconds: 60));
+      final map = InviteCallableUtils.normalizeData(result.data);
+      final caseId = map['caseId']?.toString().trim();
+      return AcceptCoparentCodeResult(
+        ok: map['ok'] == true,
+        alreadyMember: map['alreadyMember'] == true,
+        caseId: caseId != null && caseId.isNotEmpty ? caseId : null,
+      );
+    } on FirebaseFunctionsException catch (e, st) {
+      developer.log(
+        'acceptCoparentInviteCode failed code=${e.code} path=coparentInviteCodes/$normalized',
+        name: 'InviteFlow',
+        error: e,
+        stackTrace: st,
+      );
+      rethrow;
+    } on TimeoutException catch (e, st) {
+      developer.log(
+        'acceptCoparentInviteCode timeout path=coparentInviteCodes/$normalized',
+        name: 'InviteFlow',
+        error: e,
+        stackTrace: st,
+      );
+      rethrow;
+    }
   }
 
   /// Share body uses [CoparentInviteLinkResult.universalLink] only (single HTTPS URL).
@@ -163,8 +236,7 @@ class CoparentInviteCodeService {
   }) {
     final name =
         inviterFirstName.trim().isEmpty ? 'A parent' : inviterFirstName.trim();
-    return '$name invited you to connect on ParentLedger.\n'
-        'Open this secure invite to link your co-parenting workspace.\n\n'
+    return '$name invited you to join ParentLedger for shared parenting coordination:\n'
         '${invite.universalLink}';
   }
 }

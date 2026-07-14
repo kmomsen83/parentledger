@@ -2032,13 +2032,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loadingPlans_legal => 'Loading plans…';
 
   @override
-  String get plansUnavailable_neutral => 'Plans unavailable';
+  String get plansUnavailable_neutral =>
+      'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.';
 
   @override
-  String get plansUnavailable_professional => 'Plans unavailable';
+  String get plansUnavailable_professional =>
+      'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.';
 
   @override
-  String get plansUnavailable_legal => 'Plans unavailable';
+  String get plansUnavailable_legal =>
+      'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.';
 
   @override
   String get weCouldntLoadPlansFrom_neutral =>
@@ -2460,13 +2463,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Phone is required for secure invite acceptance. We never send a message without your confirmation.';
 
   @override
-  String get sendInvite_neutral => 'Send invite';
+  String get sendInvite_neutral => 'Send Invite';
 
   @override
-  String get sendInvite_professional => 'Send invite';
+  String get sendInvite_professional => 'Send Invite';
 
   @override
-  String get sendInvite_legal => 'Send invite';
+  String get sendInvite_legal => 'Send Invite';
 
   @override
   String get startupFailureBody_neutral =>
@@ -3810,13 +3813,73 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profilePhotoUpdated_legal => 'Profile Photo Updated';
 
   @override
-  String get uploadFailed_neutral => 'Upload Failed';
+  String get uploadFailed_neutral =>
+      'Couldn’t use that photo. Please try another image.';
 
   @override
-  String get uploadFailed_professional => 'Upload Failed';
+  String get uploadFailed_professional =>
+      'Couldn’t use that photo. Please try another image.';
 
   @override
-  String get uploadFailed_legal => 'Upload Failed';
+  String get uploadFailed_legal =>
+      'Couldn’t use that photo. Please try another image.';
+
+  @override
+  String get photoUploadFailed_neutral =>
+      'Photo upload failed. Please try again.';
+
+  @override
+  String get photoUploadFailed_professional =>
+      'Photo upload failed. Please try again.';
+
+  @override
+  String get photoUploadFailed_legal =>
+      'Photo upload failed. Please try again.';
+
+  @override
+  String get photoUploadTimeout_neutral =>
+      'Upload is taking too long. Check your connection and try again.';
+
+  @override
+  String get photoUploadTimeout_professional =>
+      'Upload is taking too long. Check your connection and try again.';
+
+  @override
+  String get photoUploadTimeout_legal =>
+      'Upload is taking too long. Check your connection and try again.';
+
+  @override
+  String get billingPlansHeadline_neutral => 'Subscriptions unavailable';
+
+  @override
+  String get billingPlansHeadline_professional => 'Subscriptions unavailable';
+
+  @override
+  String get billingPlansHeadline_legal => 'Subscriptions unavailable';
+
+  @override
+  String get billingStoreUnavailableBody_neutral =>
+      'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.';
+
+  @override
+  String get billingStoreUnavailableBody_professional =>
+      'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.';
+
+  @override
+  String get billingStoreUnavailableBody_legal =>
+      'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.';
+
+  @override
+  String get billingOfferingsOfflineCaption_neutral =>
+      'Check your internet connection and try again.';
+
+  @override
+  String get billingOfferingsOfflineCaption_professional =>
+      'Check your internet connection and try again.';
+
+  @override
+  String get billingOfferingsOfflineCaption_legal =>
+      'Check your internet connection and try again.';
 
   @override
   String get couldNotOpenSubscriptionSettings_neutral =>
@@ -4482,4 +4545,106 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get uxToneLegalOption_legal => 'Court-oriented phrasing';
+
+  @override
+  String get deleteAccountTileTitle_neutral => 'Delete account';
+
+  @override
+  String get deleteAccountTileTitle_professional => 'Delete account';
+
+  @override
+  String get deleteAccountTileTitle_legal => 'Delete account';
+
+  @override
+  String get deleteAccountTileSubtitle_neutral =>
+      'Permanently remove your profile and sign-in';
+
+  @override
+  String get deleteAccountTileSubtitle_professional =>
+      'Permanently remove your workspace access and profile';
+
+  @override
+  String get deleteAccountTileSubtitle_legal =>
+      'Permanently remove account credentials and profile record';
+
+  @override
+  String get deleteAccountWarnTitle_neutral => 'Delete your account?';
+
+  @override
+  String get deleteAccountWarnTitle_professional => 'Delete your account?';
+
+  @override
+  String get deleteAccountWarnTitle_legal => 'Delete account?';
+
+  @override
+  String get deleteAccountWarnBody_neutral =>
+      'If you delete your account, you will lose access to ParentLedger. Your sign-in will be removed, your profile and linked account data we store for you will be deleted, and this cannot be undone. Shared case records may remain for other participants where the product keeps a shared file.';
+
+  @override
+  String get deleteAccountWarnBody_professional =>
+      'Deleting your account removes your sign-in and the profile and account data we maintain for you. You will lose access to this workspace. This action cannot be undone. Records retained for other participants on a shared matter may still exist where applicable.';
+
+  @override
+  String get deleteAccountWarnBody_legal =>
+      'Account deletion removes your authentication credential and the user profile and account-linked data maintained under your user identifier. Access to this application terminates. The operation is irreversible. Matter records retained for other authorized participants may remain where the product preserves a shared record.';
+
+  @override
+  String get deleteAccountContinueButton_neutral => 'Continue';
+
+  @override
+  String get deleteAccountContinueButton_professional => 'Continue';
+
+  @override
+  String get deleteAccountContinueButton_legal => 'Proceed';
+
+  @override
+  String get deleteAccountFinalTitle_neutral => 'Final confirmation';
+
+  @override
+  String get deleteAccountFinalTitle_professional => 'Final confirmation';
+
+  @override
+  String get deleteAccountFinalTitle_legal => 'Final confirmation';
+
+  @override
+  String get deleteAccountFinalBody_neutral =>
+      'Tap Delete account only if you are sure. You will be signed out immediately after your account is removed.';
+
+  @override
+  String get deleteAccountFinalBody_professional =>
+      'Tap Delete account only if you intend to remove your account. You will be signed out as soon as deletion completes.';
+
+  @override
+  String get deleteAccountFinalBody_legal =>
+      'Confirm only if you intend to delete this account. You will be signed out upon completion.';
+
+  @override
+  String get deleteAccountFinalButton_neutral => 'Delete account';
+
+  @override
+  String get deleteAccountFinalButton_professional => 'Delete account';
+
+  @override
+  String get deleteAccountFinalButton_legal => 'Delete account';
+
+  @override
+  String get deleteAccountFailed_neutral =>
+      'Could not delete account. Try again or contact support.';
+
+  @override
+  String get deleteAccountFailed_professional =>
+      'Account deletion failed. Check your connection or contact support.';
+
+  @override
+  String get deleteAccountFailed_legal =>
+      'Account deletion could not be completed. Retry or contact support.';
+
+  @override
+  String get deleteAccountInProgress_neutral => 'Deleting your account…';
+
+  @override
+  String get deleteAccountInProgress_professional => 'Deleting your account…';
+
+  @override
+  String get deleteAccountInProgress_legal => 'Deleting your account…';
 }

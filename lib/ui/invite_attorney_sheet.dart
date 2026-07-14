@@ -3,10 +3,10 @@ import 'package:parentledger/l10n/context_l10n.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../design/design.dart';
 import '../services/invite_service.dart';
+import '../services/invite_share_helper.dart';
 
 /// Creates a pending case invite with [role] attorney and exposes path-only invite URLs.
 Future<void> showInviteAttorneySheet(BuildContext context) async {
@@ -93,7 +93,16 @@ $universalLink
       );
       return;
     }
-    await Share.share(_shareBody(links.universalLink));
+    if (!mounted) return;
+    await InviteShareHelper.shareWithClipboardFallback(
+      context,
+      _shareBody(links.universalLink),
+      subject: 'ParentLedger attorney invite',
+      showSnack: (msg) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      },
+    );
   }
 
   Future<void> _copyUniversalLink() async {

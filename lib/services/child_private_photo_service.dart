@@ -8,10 +8,10 @@ import 'package:uuid/uuid.dart';
 
 import 'image_compress_util.dart';
 
-/// Child photos visible only to the uploading parent — not stored on shared case docs.
+/// Legacy per-parent-only child photos (`users/{uid}/childPrivate/...`).
 ///
-/// Firestore: `users/{uid}/childPrivate/{childId}` with `photoUrls`, `uploadedByUid`.
-/// Storage: `users/{uid}/children/{childId}/photos/{photoId}.jpg`.
+/// New uploads use [ChildSharedPhotoService] so co-parents see the same portrait
+/// on `cases/{caseId}/children/{childId}` (`childPhotoUrl` / `photoUrl`).
 abstract final class ChildPrivatePhotoService {
   static const _uuid = Uuid();
 

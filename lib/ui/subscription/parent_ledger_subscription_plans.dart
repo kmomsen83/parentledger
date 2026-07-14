@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
@@ -11,9 +13,12 @@ import '../../providers/case_context.dart';
 import '../../services/crashlytics_service.dart';
 import '../../services/premium_sync_service.dart';
 import '../../services/revenuecat_service.dart';
+import '../../services/subscription_flow_telemetry.dart';
+import '../../services/subscription_navigation_service.dart';
 import '../../services/subscription_user_firestore_sync.dart';
 import '../../util/store_subscription_links.dart';
 import '../dashboard_screen.dart';
+import '../privacy_and_security_screen.dart';
 
 /// Onboarding paywall vs profile manage plan — same premium UI, different chrome.
 enum SubscriptionPlansSurface {
@@ -26,9 +31,17 @@ class ParentLedgerSubscriptionPlansScaffold extends StatefulWidget {
   const ParentLedgerSubscriptionPlansScaffold({
     super.key,
     required this.surface,
+    this.initialLifecycle,
+    this.emphasizeRepurchase = false,
   });
 
   final SubscriptionPlansSurface surface;
+
+  /// When set (e.g. from [ManagePlanScreen]), avoids a second RC round-trip for copy.
+  final SubscriptionLifecycleState? initialLifecycle;
+
+  /// Expired / never subscribed: purchase-first UI; restore stays secondary.
+  final bool emphasizeRepurchase;
 
   @override
   State<ParentLedgerSubscriptionPlansScaffold> createState() =>
@@ -48,18 +61,50 @@ class _ParentLedgerSubscriptionPlansScaffoldState
   bool _offeringsFailed = false;
   bool _busy = false;
 
+  int _loadSeq = 0;
+
+  SubscriptionLifecycleState? _lifecycle;
+
   late final CustomerInfoUpdateListener _customerInfoListener;
 
   bool get _isManage => widget.surface == SubscriptionPlansSurface.manage;
 
+  bool get _repurchaseMode =>
+      widget.emphasizeRepurchase ||
+      (_isManage &&
+          _lifecycle != null &&
+          SubscriptionNavigationService.shouldEmphasizeRepurchase(
+            _lifecycle!,
+          ));
+
   bool _trialVisible(CaseContext cx) {
+    if (_repurchaseMode) return false;
     if (_monthly == null) return false;
     if (cx.freeTrialUsed) return false;
     if (_isManage && cx.hasFullAccess) return false;
     return true;
   }
 
+  Future<void> _resolveLifecycle() async {
+    if (widget.initialLifecycle != null) {
+      _lifecycle = widget.initialLifecycle;
+      return;
+    }
+    _lifecycle = await SubscriptionNavigationService.resolveLifecycleState();
+    SubscriptionFlowTelemetry.event(
+      'entitlement_state',
+      context: {
+        'lifecycle': SubscriptionNavigationService.lifecycleLabel(
+          _lifecycle!,
+        ),
+        'surface': widget.surface.name,
+      },
+    );
+  }
+
   Future<void> _loadOfferings() async {
+    final seq = ++_loadSeq;
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _offeringsFailed = false;
@@ -68,11 +113,21 @@ class _ParentLedgerSubscriptionPlansScaffoldState
     });
 
     try {
+      await _resolveLifecycle();
       final packages = await RevenueCatService.loadPackages();
+      if (!mounted || seq != _loadSeq) return;
       final monthly = packages.monthly;
       final yearly = packages.yearly;
       if (monthly == null && yearly == null) {
-        if (!mounted) return;
+        SubscriptionFlowTelemetry.event(
+          'offering_fetch_failed',
+          context: {
+            'surface': widget.surface.name,
+            'reason': RevenueCatService.offeringsFailureHint(
+              RevenueCatService.lastOfferingsLoadError,
+            ),
+          },
+        );
         setState(() {
           _offeringsFailed = true;
           _loading = false;
@@ -80,21 +135,38 @@ class _ParentLedgerSubscriptionPlansScaffoldState
         return;
       }
 
-      if (!mounted) return;
+      SubscriptionFlowTelemetry.event(
+        'offering_fetch_success',
+        context: {
+          'surface': widget.surface.name,
+          'monthly': (monthly != null).toString(),
+          'yearly': (yearly != null).toString(),
+          'repurchase_mode': _repurchaseMode.toString(),
+        },
+      );
+
       final cx = context.read<CaseContext>();
       var plan = _plan;
-      if (!_trialVisible(cx) && plan == 'trial') {
+      if (_repurchaseMode) {
+        plan = yearly != null ? 'yearly' : 'monthly';
+      } else if (!_trialVisible(cx) && plan == 'trial') {
         plan = yearly != null ? 'yearly' : 'monthly';
       }
       setState(() {
         _monthly = monthly;
         _yearly = yearly;
-        _offeringsFailed = monthly == null && yearly == null;
+        _offeringsFailed = false;
         _loading = false;
         _plan = plan;
       });
-    } catch (_) {
-      if (!mounted) return;
+    } catch (e, st) {
+      await SubscriptionFlowTelemetry.failure(
+        'offering_fetch_failed',
+        error: e,
+        stack: st,
+        context: {'surface': widget.surface.name},
+      );
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _offeringsFailed = true;
         _loading = false;
@@ -102,17 +174,34 @@ class _ParentLedgerSubscriptionPlansScaffoldState
     }
   }
 
+  String? _offeringsAuxiliaryCaption(BuildContext context) {
+    final hint = RevenueCatService.offeringsFailureHint(
+      RevenueCatService.lastOfferingsLoadError,
+    );
+    if (hint == 'no_connection' || hint == 'timeout') {
+      return context.tTone('billingOfferingsOfflineCaption');
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = widget.initialLifecycle;
     _customerInfoListener = _onCustomerInfoUpdated;
-    Purchases.addCustomerInfoUpdateListener(_customerInfoListener);
+    unawaited(_attachCustomerInfoListener());
     _loadOfferings();
+  }
+
+  Future<void> _attachCustomerInfoListener() async {
+    if (!await RevenueCatService.ensureConfigured()) return;
+    if (!mounted) return;
+    RevenueCatService.addCustomerInfoListener(_customerInfoListener);
   }
 
   @override
   void dispose() {
-    Purchases.removeCustomerInfoUpdateListener(_customerInfoListener);
+    RevenueCatService.removeCustomerInfoListener(_customerInfoListener);
     super.dispose();
   }
 
@@ -152,22 +241,21 @@ class _ParentLedgerSubscriptionPlansScaffoldState
     if (_busy) return;
     final selected = _selectedPackage();
     if (selected == null) {
-      _snack(
-        'Plans are not available right now. Try again or continue with limited access.',
-      );
+      _snack(context.tTone('billingStoreUnavailableBody'));
       return;
     }
 
     setState(() => _busy = true);
 
     try {
-      final info = await Purchases.purchasePackage(selected);
+      final info = await RevenueCatService.purchasePackage(selected);
       var active = info.entitlements.active.containsKey(_kEntitlement);
       if (!active) {
         active = await RevenueCatService.hasProEntitlement();
       }
 
       if (active) {
+        RevenueCatService.clearOfferingsCache();
         await PremiumSyncService.syncPremiumWithBackend();
         final planKey = _plan == 'trial' ? 'monthly_trial' : _plan;
         await SubscriptionUserFirestoreSync.applyProEntitlement(
@@ -220,12 +308,16 @@ class _ParentLedgerSubscriptionPlansScaffoldState
 
   Future<void> _restore() async {
     if (_busy) return;
+    SubscriptionFlowTelemetry.event('restore_flow_triggered', context: {
+      'surface': widget.surface.name,
+    });
     setState(() => _busy = true);
     try {
-      final info = await Purchases.restorePurchases();
+      final info = await RevenueCatService.restorePurchases();
       final active = info.entitlements.active.containsKey(_kEntitlement);
 
       if (active) {
+        RevenueCatService.clearOfferingsCache();
         await PremiumSyncService.syncPremiumWithBackend();
         await SubscriptionUserFirestoreSync.applyProEntitlement(
           info: info,
@@ -283,7 +375,35 @@ class _ParentLedgerSubscriptionPlansScaffoldState
 
   String _ctaLabel() {
     if (_plan == 'trial') return 'Start one-month free trial';
+    if (_repurchaseMode) return 'Resubscribe now';
     return 'Subscribe with calm confidence';
+  }
+
+  String _headline() {
+    if (_repurchaseMode) {
+      if (_lifecycle == SubscriptionLifecycleState.expired) {
+        return 'Your membership has expired';
+      }
+      if (_lifecycle == SubscriptionLifecycleState.billingRetry) {
+        return 'Update billing to keep access';
+      }
+      return 'Choose a membership plan';
+    }
+    return _isManage
+        ? 'Choose the pace that fits your family'
+        : 'A gentle space for what matters most';
+  }
+
+  String _subheadline() {
+    if (_repurchaseMode) {
+      return 'Select monthly or yearly billing below to restore full ParentLedger access. '
+          'Restore purchases is available separately if you already paid on this Apple ID.';
+    }
+    return _isManage
+        ? 'Upgrade, switch billing, or restore a previous membership. '
+            'Everything stays private and organized.'
+        : 'Court-ready records, shared scheduling, and secure messaging — '
+            'without the noise.';
   }
 
   String _ctaFootnote(String monthlyForCopy) {
@@ -293,6 +413,10 @@ class _ParentLedgerSubscriptionPlansScaffoldState
     }
     if (_plan == 'yearly') {
       return 'Billed annually. Cancel anytime in your store account settings.';
+    }
+    if (monthlyForCopy.isEmpty) {
+      return 'Billed monthly. Pricing is confirmed by the store before you pay. '
+          'Cancel anytime in your store account settings.';
     }
     return 'Billed monthly ($monthlyForCopy). Cancel anytime in your store account settings.';
   }
@@ -347,6 +471,7 @@ class _ParentLedgerSubscriptionPlansScaffoldState
     }
 
     if (_offeringsFailed || (_monthly == null && _yearly == null)) {
+      final auxCaption = _offeringsAuxiliaryCaption(context);
       return _PremiumBackdrop(
         child: SafeArea(
           child: Padding(
@@ -358,17 +483,28 @@ class _ParentLedgerSubscriptionPlansScaffoldState
                   _ManageBackRow(onBack: () => Navigator.pop(context)),
                 const Spacer(),
                 Text(
-                  'Plans unavailable',
+                  context.tTone('billingPlansHeadline'),
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w800,
                       ),
                 ),
                 const SizedBox(height: 12),
-                const Text(
-                  'We couldn’t load plans from the store. Check your connection and try again — or continue with limited access.',
-                  style: TextStyle(color: Colors.white70, height: 1.45),
+                Text(
+                  context.tTone('billingStoreUnavailableBody'),
+                  style: const TextStyle(color: Colors.white70, height: 1.45),
                 ),
+                if (auxCaption != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    auxCaption,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      height: 1.4,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 28),
                 FilledButton(
                   onPressed: _busy ? null : _loadOfferings,
@@ -403,9 +539,17 @@ class _ParentLedgerSubscriptionPlansScaffoldState
     final savePct = _savingsPercent();
     final saveBadge =
         savePct != null && savePct > 0 ? 'Save $savePct%' : 'Best value';
-    final monthlyForCopy = monthlyStr.isNotEmpty ? monthlyStr : r'$9.99';
+    // Pricing must come from the store (never a hardcoded literal); legal copy
+    // intentionally omits a fallback so reviewers never see a price the store
+    // did not return.
+    final monthlyForCopy = monthlyStr;
 
     final showTrial = _trialVisible(session);
+    // Disable purchase CTA when the store didn't return prices for the selected plan.
+    final selectedHasPrice = switch (_plan) {
+      'trial' || 'monthly' => monthlyStr.isNotEmpty,
+      _ => yearlyStr.isNotEmpty,
+    };
 
     return _PremiumBackdrop(
       child: SafeArea(
@@ -432,10 +576,36 @@ class _ParentLedgerSubscriptionPlansScaffoldState
                       ),
                     ),
                     const SizedBox(height: 16),
+                    if (_repurchaseMode) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xfff59e0b).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xfff59e0b).withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Text(
+                          _lifecycle == SubscriptionLifecycleState.expired
+                              ? 'Your Pro access has ended. Pick a plan to continue.'
+                              : 'No active membership on this account.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.88),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     Text(
-                      _isManage
-                          ? 'Choose the pace that fits your family'
-                          : 'A gentle space for what matters most',
+                      _headline(),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: constraints.maxWidth < 360 ? 22 : 26,
@@ -447,11 +617,7 @@ class _ParentLedgerSubscriptionPlansScaffoldState
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      _isManage
-                          ? 'Upgrade, switch billing, or restore a previous membership. '
-                              'Everything stays private and organized.'
-                          : 'Court-ready records, shared scheduling, and secure messaging — '
-                              'without the noise.',
+                      _subheadline(),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.62),
@@ -463,35 +629,38 @@ class _ParentLedgerSubscriptionPlansScaffoldState
                     const SizedBox(height: 22),
                     const _PremiumBenefitsList(),
                     const SizedBox(height: 22),
-                    if (showTrial && _monthly != null)
+                    if (showTrial && _monthly != null && monthlyStr.isNotEmpty)
                       _PremiumPlanCard(
                         title: 'One month free trial',
                         subtitle: 'Then continues as monthly membership',
-                        priceLine: monthlyStr.isEmpty ? r'$9.99' : monthlyStr,
+                        priceLine: monthlyStr,
                         periodSuffix: '/ month after trial',
                         emphasized: true,
                         selected: _plan == 'trial',
                         onTap: () => setState(() => _plan = 'trial'),
                       ),
-                    if (showTrial && _monthly != null)
+                    if (showTrial && _monthly != null && monthlyStr.isNotEmpty)
                       const SizedBox(height: 12),
-                    if (_monthly != null)
+                    if (_monthly != null && monthlyStr.isNotEmpty)
                       _PremiumPlanCard(
                         title: 'Monthly',
                         subtitle: 'Flexible month-to-month',
-                        priceLine: monthlyStr.isEmpty ? r'$9.99' : monthlyStr,
+                        priceLine: monthlyStr,
                         periodSuffix: '/ month',
                         emphasized: false,
                         selected: _plan == 'monthly',
                         onTap: () => setState(() => _plan = 'monthly'),
                       ),
-                    if (_monthly != null && _yearly != null)
+                    if (_monthly != null &&
+                        _yearly != null &&
+                        monthlyStr.isNotEmpty &&
+                        yearlyStr.isNotEmpty)
                       const SizedBox(height: 12),
-                    if (_yearly != null)
+                    if (_yearly != null && yearlyStr.isNotEmpty)
                       _PremiumPlanCard(
                         title: 'Yearly',
                         subtitle: 'Most families choose this for peace of mind',
-                        priceLine: yearlyStr.isEmpty ? r'$79.99' : yearlyStr,
+                        priceLine: yearlyStr,
                         periodSuffix: '/ year',
                         badge: saveBadge,
                         emphasized: true,
@@ -506,7 +675,7 @@ class _ParentLedgerSubscriptionPlansScaffoldState
                           const Color(0xff6366f1).withValues(alpha: 0.55),
                       borderRadius: BorderRadius.circular(16),
                       child: InkWell(
-                        onTap: _busy ? null : _purchase,
+                        onTap: (_busy || !selectedHasPrice) ? null : _purchase,
                         borderRadius: BorderRadius.circular(16),
                         child: Ink(
                           height: 56,
@@ -575,52 +744,104 @@ class _ParentLedgerSubscriptionPlansScaffoldState
                         height: 1.35,
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    // Apple Guideline 3.1.2 / 5.1.1(v) — Terms (EULA) + Privacy
+                    // Policy must be reachable directly from the paywall.
+                    const _PaywallLegalLinks(),
                     const SizedBox(height: 18),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextButton(
-                            onPressed: _busy ? null : _restore,
-                            style: TextButton.styleFrom(
-                              foregroundColor:
-                                  Colors.white.withValues(alpha: 0.65),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              textStyle: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            child: const Text('Restore purchases'),
+                    if (_repurchaseMode) ...[
+                      TextButton(
+                        onPressed: _busy ? null : _restore,
+                        style: TextButton.styleFrom(
+                          foregroundColor:
+                              Colors.white.withValues(alpha: 0.72),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          textStyle: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        Expanded(
-                          child: TextButton(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    final ok =
-                                        await launchManageSubscriptionsInStore();
-                                    if (!mounted) return;
-                                    if (!ok) {
-                                      _snack(
-                                        'Could not open subscription settings.',
-                                      );
-                                    }
-                                  },
-                            style: TextButton.styleFrom(
-                              foregroundColor:
-                                  Colors.white.withValues(alpha: 0.65),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              textStyle: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            child: const Text('Manage in store'),
-                          ),
+                        child: const Text('Restore purchases (separate)'),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Already subscribed on this device? Use restore. To buy again, use Resubscribe above.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.42),
+                          fontSize: 11,
+                          height: 1.4,
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                final ok =
+                                    await launchManageSubscriptionsInStore();
+                                if (!mounted) return;
+                                if (!ok) {
+                                  _snack(
+                                    'Could not open subscription settings.',
+                                  );
+                                }
+                              },
+                        style: TextButton.styleFrom(
+                          foregroundColor:
+                              Colors.white.withValues(alpha: 0.55),
+                          textStyle: const TextStyle(fontSize: 12),
+                        ),
+                        child: const Text('Manage billing in App Store'),
+                      ),
+                    ] else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextButton(
+                              onPressed: _busy ? null : _restore,
+                              style: TextButton.styleFrom(
+                                foregroundColor:
+                                    Colors.white.withValues(alpha: 0.65),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
+                                textStyle: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              child: const Text('Restore purchases'),
+                            ),
+                          ),
+                          Expanded(
+                            child: TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () async {
+                                      final ok =
+                                          await launchManageSubscriptionsInStore();
+                                      if (!mounted) return;
+                                      if (!ok) {
+                                        _snack(
+                                          'Could not open subscription settings.',
+                                        );
+                                      }
+                                    },
+                              style: TextButton.styleFrom(
+                                foregroundColor:
+                                    Colors.white.withValues(alpha: 0.65),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
+                                textStyle: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              child: const Text('Manage in store'),
+                            ),
+                          ),
+                        ],
+                      ),
                     if (!_isManage) ...[
                       const SizedBox(height: 8),
                       OutlinedButton(
@@ -666,6 +887,58 @@ class _ParentLedgerSubscriptionPlansScaffoldState
           },
         ),
       ),
+    );
+  }
+}
+
+/// Terms (EULA) + Privacy Policy adjacent to the purchase CTA (Apple 3.1.2 / 5.1.1).
+/// Routes to the in-app [LegalDocumentReaderScreen] so reviewers always have
+/// offline access — no network round-trip can fail during App Review.
+class _PaywallLegalLinks extends StatelessWidget {
+  const _PaywallLegalLinks();
+
+  void _openLegalReader(BuildContext context) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const LegalDocumentReaderScreen(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Colors.white.withValues(alpha: 0.78);
+    final style = TextStyle(
+      color: color,
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      decoration: TextDecoration.underline,
+      decorationColor: color,
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        TextButton(
+          onPressed: () => _openLegalReader(context),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text('Terms of Use (EULA)', style: style),
+        ),
+        Text(' · ',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.4))),
+        TextButton(
+          onPressed: () => _openLegalReader(context),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text('Privacy Policy', style: style),
+        ),
+      ],
     );
   }
 }

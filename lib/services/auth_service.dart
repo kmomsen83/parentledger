@@ -20,8 +20,13 @@ await ref.set({
 "coparentConnected": false,
 "childrenCount": 0,
 
+// Default to "parent" so the create satisfies the firestore.rules
+// `users/{uid}` create rule, which evaluates
+// `request.resource.data.get('role', 'parent') == 'parent'`.
+// The role is later upgraded to "attorney" during account-type
+// onboarding via the rule's `userPrimaryRoleOk()` transition path.
+"role": "parent",
 "caseId": null,
-"role": null,
 
 /// 🔥 ADD THIS HERE TOO
 "lastLogin": FieldValue.serverTimestamp(),

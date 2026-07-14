@@ -6,12 +6,14 @@ import 'package:table_calendar/table_calendar.dart';
 import '../../design/design.dart';
 import '../../models/case_event.dart';
 import '../../models/custody_schedule_rule.dart';
+import '../../models/family_calendar_plan.dart';
 import '../../models/holiday.dart';
 import '../../providers/case_context.dart';
 import '../../services/case_switcher_service.dart';
 import '../../providers/holiday_provider.dart'
     show HolidayCalendarIndex, holidayEmojiForName;
 import '../../services/case_event_service.dart';
+import '../../services/family_calendar_plan_service.dart';
 import '../../services/custody_schedule_generator.dart';
 import '../../services/custody_schedule_service.dart';
 import '../../services/holiday_service.dart';
@@ -84,8 +86,11 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
     return dayEvents.every((e) => e.isMessageLike);
   }
 
-  /// Priority red > yellow > green > blue; max three dots.
-  static List<_DotKind> _dotsForDay(List<CaseEvent> events) {
+  /// Priority red > plan > yellow > green > blue; max three dots.
+  static List<_DotKind> _dotsForDay(
+    List<CaseEvent> events, {
+    required bool hasFamilyPlan,
+  }) {
     final hasYellow = events.any(_isExchangeSchedule);
     final hasGreen = events.any(_isExchangeCheckin);
     final hasRed = events.any(_isRedCaseEvent);
@@ -93,6 +98,7 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
 
     final ordered = <_DotKind>[];
     if (hasRed) ordered.add(_DotKind.red);
+    if (hasFamilyPlan) ordered.add(_DotKind.plan);
     if (hasYellow) ordered.add(_DotKind.yellow);
     if (hasGreen) ordered.add(_DotKind.green);
     if (hasBlue) ordered.add(_DotKind.blue);
@@ -101,6 +107,7 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
 
     const priority = [
       _DotKind.red,
+      _DotKind.plan,
       _DotKind.yellow,
       _DotKind.green,
       _DotKind.blue,
@@ -117,6 +124,8 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
     switch (k) {
       case _DotKind.red:
         return PLDesign.danger;
+      case _DotKind.plan:
+        return const Color(0xFF7C6CFD);
       case _DotKind.yellow:
         return PLDesign.warning;
       case _DotKind.green:
@@ -270,7 +279,26 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
                 final violations = _violationCount(events);
                 final exchangeTotal = _exchangeActivityCount(events);
 
-                return StreamBuilder<CustodyScheduleRule>(
+                return StreamBuilder<List<FamilyCalendarPlan>>(
+                  stream: FamilyCalendarPlanService.watchPlansForMonth(
+                    caseId: caseId,
+                    month: _focusedDay,
+                  ),
+                  builder: (context, planSnap) {
+                    final planDays = <DateTime>{};
+                    for (final p in planSnap.data ??
+                        const <FamilyCalendarPlan>[]) {
+                      if (!p.isScheduled) continue;
+                      final parts = p.dateKey.split('-');
+                      if (parts.length != 3) continue;
+                      final y = int.tryParse(parts[0]);
+                      final mo = int.tryParse(parts[1]);
+                      final d = int.tryParse(parts[2]);
+                      if (y == null || mo == null || d == null) continue;
+                      planDays.add(DateTime(y, mo, d));
+                    }
+
+                    return StreamBuilder<CustodyScheduleRule>(
                   stream: CustodyScheduleService.watchRule(caseId),
                   builder: (context, ruleSnap) {
                     final rule =
@@ -609,7 +637,10 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
                                 custodyByDay[key];
                             final barColor =
                                 _custodyBarColor(custodyUid, rule);
-                            final dots = _dotsForDay(dayEvents);
+                            final dots = _dotsForDay(
+                              dayEvents,
+                              hasFamilyPlan: planDays.contains(key),
+                            );
                             final emoji = hol != null
                                 ? holidayEmojiForName(hol.name)
                                 : null;
@@ -689,7 +720,7 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
                       child: Text(
                         'Bottom strip: custody (holidays override schedule). '
-                        'Dots: exchange (yellow), check-in (green), issues (red), messaging (blue). '
+                        'Dots: plans (purple), exchange (yellow), check-in (green), issues (red), messaging (blue). '
                         'Holiday icon when set. Tap a holiday for swap/time proposals or another day for details.',
                         style: PLDesign.caption.copyWith(height: 1.35),
                         textAlign: TextAlign.center,
@@ -704,12 +735,14 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
                   },
                 );
               },
-            ),
+            );
+          },
+        ),
     );
   }
 }
 
-enum _DotKind { red, yellow, green, blue }
+enum _DotKind { red, plan, yellow, green, blue }
 
 class _MetricBlock extends StatelessWidget {
   const _MetricBlock({

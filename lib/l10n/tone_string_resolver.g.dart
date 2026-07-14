@@ -410,6 +410,33 @@ String toneString(AppLocalizations loc, String key, UiTone tone) {
         case UiTone.legal:
           return loc.billingIsHandledOnlyBy_legal;
       }
+    case 'billingOfferingsOfflineCaption':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.billingOfferingsOfflineCaption_neutral;
+        case UiTone.professional:
+          return loc.billingOfferingsOfflineCaption_professional;
+        case UiTone.legal:
+          return loc.billingOfferingsOfflineCaption_legal;
+      }
+    case 'billingPlansHeadline':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.billingPlansHeadline_neutral;
+        case UiTone.professional:
+          return loc.billingPlansHeadline_professional;
+        case UiTone.legal:
+          return loc.billingPlansHeadline_legal;
+      }
+    case 'billingStoreUnavailableBody':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.billingStoreUnavailableBody_neutral;
+        case UiTone.professional:
+          return loc.billingStoreUnavailableBody_professional;
+        case UiTone.legal:
+          return loc.billingStoreUnavailableBody_legal;
+      }
     case 'buildYourRecord':
       switch (tone) {
         case UiTone.neutral:
@@ -1237,6 +1264,96 @@ String toneString(AppLocalizations loc, String key, UiTone tone) {
           return loc.dateRangeOptional_professional;
         case UiTone.legal:
           return loc.dateRangeOptional_legal;
+      }
+    case 'deleteAccountContinueButton':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountContinueButton_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountContinueButton_professional;
+        case UiTone.legal:
+          return loc.deleteAccountContinueButton_legal;
+      }
+    case 'deleteAccountFailed':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountFailed_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountFailed_professional;
+        case UiTone.legal:
+          return loc.deleteAccountFailed_legal;
+      }
+    case 'deleteAccountFinalBody':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountFinalBody_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountFinalBody_professional;
+        case UiTone.legal:
+          return loc.deleteAccountFinalBody_legal;
+      }
+    case 'deleteAccountFinalButton':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountFinalButton_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountFinalButton_professional;
+        case UiTone.legal:
+          return loc.deleteAccountFinalButton_legal;
+      }
+    case 'deleteAccountFinalTitle':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountFinalTitle_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountFinalTitle_professional;
+        case UiTone.legal:
+          return loc.deleteAccountFinalTitle_legal;
+      }
+    case 'deleteAccountInProgress':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountInProgress_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountInProgress_professional;
+        case UiTone.legal:
+          return loc.deleteAccountInProgress_legal;
+      }
+    case 'deleteAccountTileSubtitle':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountTileSubtitle_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountTileSubtitle_professional;
+        case UiTone.legal:
+          return loc.deleteAccountTileSubtitle_legal;
+      }
+    case 'deleteAccountTileTitle':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountTileTitle_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountTileTitle_professional;
+        case UiTone.legal:
+          return loc.deleteAccountTileTitle_legal;
+      }
+    case 'deleteAccountWarnBody':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountWarnBody_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountWarnBody_professional;
+        case UiTone.legal:
+          return loc.deleteAccountWarnBody_legal;
+      }
+    case 'deleteAccountWarnTitle':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.deleteAccountWarnTitle_neutral;
+        case UiTone.professional:
+          return loc.deleteAccountWarnTitle_professional;
+        case UiTone.legal:
+          return loc.deleteAccountWarnTitle_legal;
       }
     case 'deliverToCounselOrCourt':
       switch (tone) {
@@ -2803,6 +2920,24 @@ String toneString(AppLocalizations loc, String key, UiTone tone) {
           return loc.profilePhotoUpdated_professional;
         case UiTone.legal:
           return loc.profilePhotoUpdated_legal;
+      }
+    case 'photoUploadFailed':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.photoUploadFailed_neutral;
+        case UiTone.professional:
+          return loc.photoUploadFailed_professional;
+        case UiTone.legal:
+          return loc.photoUploadFailed_legal;
+      }
+    case 'photoUploadTimeout':
+      switch (tone) {
+        case UiTone.neutral:
+          return loc.photoUploadTimeout_neutral;
+        case UiTone.professional:
+          return loc.photoUploadTimeout_professional;
+        case UiTone.legal:
+          return loc.photoUploadTimeout_legal;
       }
     case 'pullsFromYourPrimaryMessage':
       switch (tone) {

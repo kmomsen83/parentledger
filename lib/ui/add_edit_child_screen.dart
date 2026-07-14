@@ -1,19 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/case_context.dart';
-import '../services/child_private_photo_service.dart';
 import '../services/child_service.dart';
+import '../services/child_shared_photo_service.dart';
 import '../models/child_model.dart';
 import '../design/design.dart';
 import 'children_list_screen.dart';
+import 'widgets/child_photo_action_sheet.dart';
+import 'widgets/pick_child_image_helper.dart';
 
 class AddEditChildScreen extends StatefulWidget {
   final ChildModel? initialChild;
@@ -73,98 +73,137 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Save your child first, then add a private photo from Edit.'),
+            'Save this child first, then add a family photo anyone in the workspace can see.',
+          ),
         ),
       );
       return;
     }
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: PLDesign.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: PLDesign.primary),
-              title: const Text('Take photo'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _handleChildPhoto(ImageSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined,
-                  color: PLDesign.primary),
-              title: const Text('Choose from gallery'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _handleChildPhoto(ImageSource.gallery);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
-  Future<void> _handleChildPhoto(ImageSource source) async {
-    final picked = await ImagePicker().pickImage(source: source);
-    if (picked == null) return;
-
-    CroppedFile? cropped;
-    try {
-      cropped = await ImageCropper().cropImage(
-        sourcePath: picked.path,
-        aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
-        uiSettings: [
-          AndroidUiSettings(
-            toolbarTitle: 'Crop photo',
-            lockAspectRatio: true,
-          ),
-          IOSUiSettings(title: 'Crop photo'),
-        ],
-      );
-    } on PlatformException catch (e, st) {
-      if (kDebugMode) {
-        debugPrint('image_cropper failed: $e\n$st');
-      }
+    final caseId = context.read<CaseContext>().caseId;
+    if (caseId == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the photo editor.')),
+        const SnackBar(content: Text('No workspace linked.')),
       );
       return;
     }
 
-    if (cropped == null || !mounted) return;
-
     final childId = widget.initialChild!.id;
+    final sheetContext = context;
+    final fresh = await ChildService.watchChild(caseId, childId).first;
+    if (!sheetContext.mounted) return;
+    final hasPhoto = (fresh?.sharedFamilyPhotoUrl ?? '').trim().isNotEmpty;
+
+    if (!sheetContext.mounted) return;
+    final choice = await showChildPhotoActionSheet(
+      sheetContext,
+      hasExistingPhoto: hasPhoto,
+    );
+    if (!sheetContext.mounted || choice == null) return;
+
+    if (choice == ChildPhotoSheetResult.removePhoto) {
+      await _removeSharedPhoto(caseId, fresh ?? widget.initialChild!);
+      return;
+    }
+
+    final source = choice == ChildPhotoSheetResult.takePhoto
+        ? ImageSource.camera
+        : ImageSource.gallery;
+    await _uploadSharedPhoto(caseId, childId, source);
+  }
+
+  Future<void> _removeSharedPhoto(String caseId, ChildModel model) async {
     setState(() {
       _photoBusy = true;
       _photoProgress = 0;
     });
     try {
-      await ChildPrivatePhotoService.uploadPhoto(
+      await ChildSharedPhotoService.removeSharedPhotos(
+        caseId: caseId,
+        childId: model.id,
+        childPhotoUrl: model.childPhotoUrl,
+        legacyPhotoUrl: model.photoUrl,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Photo removed from this child profile.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not remove photo: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _photoBusy = false;
+          _photoProgress = 0;
+        });
+      }
+    }
+  }
+
+  Future<void> _uploadSharedPhoto(
+    String caseId,
+    String childId,
+    ImageSource source,
+  ) async {
+    File? file;
+    try {
+      file = await pickAndPrepareChildPhotoFile(source);
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('[AddEditChild] pick/prepare failed: $e\n$st');
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not read that image. Try another photo or take a new picture.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (file == null || !mounted) return;
+
+    final uploadFile = file;
+    setState(() {
+      _photoBusy = true;
+      _photoProgress = 0;
+    });
+    try {
+      await ChildSharedPhotoService.uploadProfileJpeg(
+        caseId: caseId,
         childId: childId,
-        file: File(cropped.path),
+        sourceFile: uploadFile,
         onProgress: (p) {
           if (mounted) setState(() => _photoProgress = p);
+        },
+      ).timeout(
+        const Duration(seconds: 45),
+        onTimeout: () {
+          throw TimeoutException('child_photo_upload', const Duration(seconds: 45));
         },
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Photo saved privately — only you can see it on this device.',
+            'Photo saved. Everyone in this child’s workspace can see it.',
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Upload failed: $e')),
+        SnackBar(
+          content: Text(
+            'Upload failed. Check your connection and try again. ($e)',
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -229,6 +268,16 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
           activities: activities,
         );
       }
+    } on DuplicateChildNameException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'A child with that name is already in this family. Choose a different name or edit the existing profile.',
+          ),
+        ),
+      );
+      return;
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -253,19 +302,21 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
       );
     }
 
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      return const SizedBox.shrink();
+    final caseId = context.watch<CaseContext>().caseId;
+    if (caseId == null) {
+      return SizedBox(
+        height: radius * 2,
+        width: radius * 2,
+        child: Icon(Icons.child_care,
+            size: radius * 1.1, color: Colors.white.withValues(alpha: 0.45)),
+      );
     }
 
-    return StreamBuilder<List<String>>(
-      stream: ChildPrivatePhotoService.watchPhotoUrls(
-        uid: user.uid,
-        childId: widget.initialChild!.id,
-      ),
+    return StreamBuilder<ChildModel?>(
+      stream: ChildService.watchChild(caseId, widget.initialChild!.id),
       builder: (context, snap) {
-        final urls = snap.data ?? const <String>[];
-        final primary = urls.isNotEmpty ? urls.first : null;
+        final live = snap.data ?? widget.initialChild!;
+        final primary = live.sharedFamilyPhotoUrl;
 
         return GestureDetector(
           onTap: _photoBusy ? null : _pickChildPhoto,
@@ -349,8 +400,8 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
                   const SizedBox(height: 12),
                   Text(
                     widget.isEditing
-                        ? 'Private to you — not shared with your co-parent automatically.'
-                        : 'After saving, you can add a private photo from Edit.',
+                        ? 'Family photo — visible to co-parents in this workspace. Tap to change, take a new picture, or pick from your library.'
+                        : 'After saving, you can add a family photo that everyone in this child’s workspace can see.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.55),

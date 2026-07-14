@@ -20,9 +20,7 @@ class InviteRepository {
       code: result.token,
       universalLink: result.universalLink,
       deepLink: result.deepLink,
-      expiresAt: result.expiresAtIso != null
-          ? DateTime.tryParse(result.expiresAtIso!)
-          : null,
+      expiresAt: DateTime.tryParse(result.expiresAtIso ?? ''),
     );
   }
 

@@ -1,0 +1,18 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: parentledger-ad-studio-db
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: adstudio
+      POSTGRES_PASSWORD: adstudio
+      POSTGRES_DB: parentledger_ad_studio
+    volumes:
+      - ad_studio_pg_data:/var/lib/postgresql/data
+
+volumes:
+  ad_studio_pg_data:

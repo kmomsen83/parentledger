@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+:root {
+  --pl-navy: #1b4f72;
+  --pl-teal: #148f77;
+  --pl-blue: #5dade2;
+  --pl-ink: #1b2631;
+  --pl-muted: #5d6d7e;
+  --pl-surface: #f7fafc;
+  --pl-card: #ffffff;
+}
+
+body {
+  background:
+    radial-gradient(circle at top left, rgba(93, 173, 226, 0.16), transparent 28%),
+    radial-gradient(circle at top right, rgba(20, 143, 119, 0.12), transparent 24%),
+    linear-gradient(180deg, #f7fafc 0%, #eef5f9 100%);
+  color: var(--pl-ink);
+  font-family: var(--font-sans), "Segoe UI", sans-serif;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+.h-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+* {
+  box-sizing: border-box;
+}

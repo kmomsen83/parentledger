@@ -3,7 +3,7 @@
  * @see https://www.revenuecat.com/docs/webhooks
  */
 import { db } from "./firebase_init";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 
 /** Must match Flutter [RevenueCatService.proEntitlementId]. */
@@ -127,6 +127,19 @@ function isLifetimeAccess(data: Record<string, unknown> | undefined): boolean {
   return String(data?.["accessLevel"] ?? "").trim().toLowerCase() === "lifetime";
 }
 
+/** Admin comps (`premiumSource: admin`) with a future expiry must not be cleared by RC events. */
+function isActiveAdminComp(data: Record<string, unknown> | undefined): boolean {
+  const source = String(data?.["premiumSource"] ?? "").trim().toLowerCase();
+  if (source !== "admin" && source !== "admin_refund_comp") {
+    return false;
+  }
+  const expires = data?.["premiumExpiresAt"];
+  if (expires instanceof Timestamp) {
+    return expires.toMillis() > Date.now();
+  }
+  return false;
+}
+
 /**
  * CANCELLATION: inactive immediately (per product spec). EXPIRATION: inactive.
  * BILLING_ISSUE: flag billing_issue while entitlement still in a valid window.
@@ -198,6 +211,11 @@ async function applyFirestoreForUser(
 
   if (isLifetimeAccess(prev)) {
     rcLog("info", "skip downgrade for lifetime access user", { uid, eventType, eventId });
+    return;
+  }
+
+  if (state === "inactive" && isActiveAdminComp(prev)) {
+    rcLog("info", "skip downgrade for active admin comp", { uid, eventType, eventId });
     return;
   }
 

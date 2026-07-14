@@ -27,6 +27,15 @@ migrate_working_dir/
 node_modules/
 **/node_modules/
 
+# ParentLedger Ad Studio (Next.js internal tool — keep Node artifacts out of Flutter)
+parentledger_ad_studio/.next/
+parentledger_ad_studio/storage/media/
+parentledger_ad_studio/storage/renders/
+parentledger_ad_studio/.env
+parentledger_ad_studio/tsconfig.tsbuildinfo
+parentledger_ad_studio/playwright-report/
+parentledger_ad_studio/test-results/
+
 # Android signing secrets (see android/key.properties.example)
 android/key.properties
 
@@ -38,6 +47,7 @@ android/key.properties
 .pub-cache/
 .pub/
 /build/
+/dist/
 /coverage/
 
 # Symbolication related

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -158,6 +159,17 @@ class _EntryScreenState extends State<EntryScreen> {
                             ),
                           ),
                           const SizedBox(height: 20),
+                          if (kIsWeb)
+                            const Text(
+                              'Attorneys: sign in with your phone, then choose Attorney during setup for your free counsel workspace.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
+                            ),
+                          if (kIsWeb) const SizedBox(height: 12),
                           if (_hasQueuedInvite)
                             const Text(
                               'Secure co-parent invite ready — sign in to connect.',

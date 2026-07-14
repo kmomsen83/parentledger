@@ -87,19 +87,6 @@ class EliteChildrenDirectoryScreen extends StatelessWidget {
                             separatorBuilder: (_, __) => const SizedBox(height: 12),
                             itemBuilder: (context, i) {
                               final c = kids[i];
-                              final model = ChildModel(
-                                id: c.id,
-                                name: c.name,
-                                dob: c.dob,
-                                gender: c.gender,
-                                school: c.school,
-                                grade: c.grade,
-                                activities: c.activities,
-                                medicalNotes: c.medicalNotes,
-                                photoUrl: c.photoUrl,
-                                createdAt: c.createdAt,
-                                caseId: caseId,
-                              );
                               return Material(
                                 color: Colors.transparent,
                                 child: InkWell(
@@ -107,7 +94,9 @@ class EliteChildrenDirectoryScreen extends StatelessWidget {
                                     Navigator.push<void>(
                                       context,
                                       MaterialPageRoute<void>(
-                                        builder: (_) => ChildProfileScreen(child: model),
+                                        builder: (_) => ChildProfileScreen(
+                                          child: c.copyWith(caseId: caseId),
+                                        ),
                                       ),
                                     );
                                   },
@@ -125,13 +114,20 @@ class EliteChildrenDirectoryScreen extends StatelessWidget {
                                         CircleAvatar(
                                           radius: 26,
                                           backgroundColor: PLDesign.surface,
-                                          backgroundImage: model.photoUrl != null &&
-                                                  model.photoUrl!.isNotEmpty
-                                              ? NetworkImage(model.photoUrl!)
-                                              : null,
-                                          child: model.photoUrl == null || model.photoUrl!.isEmpty
+                                          backgroundImage:
+                                              c.sharedFamilyPhotoUrl != null &&
+                                                      c.sharedFamilyPhotoUrl!
+                                                          .isNotEmpty
+                                                  ? NetworkImage(
+                                                      c.sharedFamilyPhotoUrl!,
+                                                    )
+                                                  : null,
+                                          child: c.sharedFamilyPhotoUrl ==
+                                                      null ||
+                                                  c.sharedFamilyPhotoUrl!
+                                                      .isEmpty
                                               ? Text(
-                                                  model.initials,
+                                                  c.initials,
                                                   style: const TextStyle(
                                                     fontWeight: FontWeight.w800,
                                                     color: Colors.white,
@@ -145,14 +141,14 @@ class EliteChildrenDirectoryScreen extends StatelessWidget {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                model.name,
+                                                c.name,
                                                 style: PLDesign.sectionTitle,
                                               ),
                                               const SizedBox(height: 4),
                                               Text(
-                                                model.displayAge.isEmpty
-                                                    ? model.gender
-                                                    : '${model.displayAge} · ${model.gender}',
+                                                c.displayAge.isEmpty
+                                                    ? c.gender
+                                                    : '${c.displayAge} · ${c.gender}',
                                                 style: PLDesign.caption,
                                               ),
                                             ],

@@ -2,11 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/case_context.dart';
+import '../../services/subscription_navigation_service.dart';
 import 'parent_ledger_subscription_plans.dart';
 
 /// Profile → full-screen RevenueCat plan management (parents only).
 class ManagePlanScreen extends StatelessWidget {
-  const ManagePlanScreen({super.key});
+  const ManagePlanScreen({
+    super.key,
+    this.initialLifecycle,
+    this.emphasizeRepurchase = false,
+  });
+
+  /// Resolved before navigation ([SubscriptionNavigationService.openManagePlan]).
+  final SubscriptionLifecycleState? initialLifecycle;
+
+  /// When true, surfaces monthly/yearly purchase as the primary path (expired / lapsed).
+  final bool emphasizeRepurchase;
 
   @override
   Widget build(BuildContext context) {
@@ -34,8 +45,10 @@ class ManagePlanScreen extends StatelessWidget {
       );
     }
 
-    return const ParentLedgerSubscriptionPlansScaffold(
+    return ParentLedgerSubscriptionPlansScaffold(
       surface: SubscriptionPlansSurface.manage,
+      initialLifecycle: initialLifecycle,
+      emphasizeRepurchase: emphasizeRepurchase,
     );
   }
 }

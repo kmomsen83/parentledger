@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ParentLedger Admin</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#0b1220" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="/admin/admin.css" />
+</head>
+<body>
+  <header class="admin-header">
+    <div class="admin-header__left">
+      <h1>ParentLedger Admin</h1>
+      <span id="connection-badge" class="conn-badge conn-badge--pending">Connecting…</span>
+    </div>
+    <div id="admin-user-label" class="meta"></div>
+    <button id="sign-out" class="btn btn--ghost" type="button">Sign out</button>
+  </header>
+
+  <div id="status" class="alert alert--info hidden" role="status"></div>
+
+  <section id="invite-accept-view" class="card hidden" style="max-width: 480px; margin: 40px auto;">
+    <h2>Accept admin invitation</h2>
+    <p class="meta" id="invite-accept-copy" style="margin-top:0"></p>
+    <label for="invite-confirm-email">Confirm invite email</label>
+    <input id="invite-confirm-email" type="email" autocomplete="email" />
+    <button id="accept-admin-invite" class="btn btn--primary" type="button">Accept &amp; continue</button>
+  </section>
+
+  <section id="login-view" class="card" style="max-width: 420px; margin: 40px auto;">
+    <h2>Admin sign in</h2>
+    <p class="meta" id="login-invite-hint" style="margin-top:0;display:none"></p>
+    <p class="meta" style="margin-top:0">
+      Use the same phone number as your ParentLedger account. Only users with the
+      <code>admin</code> custom claim can access this panel.
+    </p>
+    <div id="phone-step">
+      <label for="phone">Phone number</label>
+      <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(555) 555-0100" />
+      <div id="recaptcha-container"></div>
+      <button id="send-code" class="btn btn--primary" type="button">Send code</button>
+    </div>
+    <div id="code-step" class="hidden">
+      <label for="code">SMS code</label>
+      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" />
+      <button id="verify-code" class="btn btn--primary" type="button">Verify &amp; sign in</button>
+    </div>
+  </section>
+
+  <section id="app-view" class="hidden">
+    <div id="stats-bar" class="stats-bar"></div>
+
+    <div class="admin-tabs">
+      <button class="admin-tab is-active" type="button" data-tab="users">Users</button>
+      <button class="admin-tab" type="button" data-tab="team">Admin team</button>
+      <button class="admin-tab" type="button" data-tab="refunds">Refunds</button>
+      <button class="admin-tab" type="button" data-tab="audit">Audit log</button>
+    </div>
+
+    <div id="tab-users" class="admin-tab-panel">
+      <div class="admin-layout">
+        <aside class="admin-panel">
+          <div class="card">
+            <h2>Find user</h2>
+            <label for="search">Name, email, phone, or UID</label>
+            <input id="search" type="search" placeholder="Jane Doe, +1215…, or uid" />
+            <div class="btn-row">
+              <button id="search-btn" class="btn btn--primary" type="button">Search</button>
+              <button id="recent-btn" class="btn btn--ghost" type="button">Recent users</button>
+            </div>
+          </div>
+          <div id="user-list"></div>
+        </aside>
+        <main class="admin-main">
+          <div id="user-detail">
+            <div class="card">
+              <h2>Select a user</h2>
+              <p class="meta" style="margin:0">Search or load recent users, then choose an account to manage.</p>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="tab-team" class="admin-tab-panel hidden">
+      <div class="admin-layout" style="grid-template-columns: 1fr;">
+        <main class="admin-main" style="max-width: 900px;">
+          <div class="card">
+            <h2>Invite admin by email</h2>
+            <p class="meta" style="margin-top:0">
+              Sends a secure link to <strong>parentledger.org/admin</strong>.
+              They sign in with their ParentLedger phone number and confirm the invite email.
+            </p>
+            <label for="invite-email">Email address</label>
+            <input id="invite-email" type="email" placeholder="admin@example.com" autocomplete="email" />
+            <label for="invite-note">Note (optional)</label>
+            <input id="invite-note" type="text" placeholder="Role or reason for access" />
+            <button id="send-admin-invite" class="btn btn--primary" type="button">Send admin invite</button>
+          </div>
+          <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <h2 style="margin:0">Pending invites</h2>
+              <button id="refresh-team" class="btn btn--ghost" type="button">Refresh</button>
+            </div>
+            <div id="admin-invites-list"></div>
+          </div>
+          <div class="card">
+            <h2>Current admins</h2>
+            <div id="admin-team-list"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="tab-refunds" class="admin-tab-panel hidden">
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <h2 style="margin:0">Refund records</h2>
+          <button id="refresh-refunds" class="btn btn--ghost" type="button">Refresh</button>
+        </div>
+        <div id="refunds-log"></div>
+      </div>
+    </div>
+
+    <div id="tab-audit" class="admin-tab-panel hidden">
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <h2 style="margin:0">Audit log</h2>
+          <button id="refresh-audit" class="btn btn--ghost" type="button">Refresh</button>
+        </div>
+        <div id="audit-log"></div>
+      </div>
+    </div>
+  </section>
+
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script>
+  <script src="/admin/admin.js?v=6"></script>
+</body>
+</html>

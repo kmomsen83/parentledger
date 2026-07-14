@@ -194,11 +194,25 @@ service cloud.firestore {
         );
     }
 
-    function caseDocumentSupersedeKeysOnly(next, prev) {
+    /// Lifecycle-only updates on `cases/{caseId}/documents/{docId}`:
+    /// supersede (chain to a newer revision) or soft-delete (hide from default
+    /// list while keeping the immutable record for audit). Canonical fields
+    /// stay locked because we whitelist a narrow set of mutable keys, and the
+    /// immutable canonical record (`caseId`, `fileUrl`, `fileName`, `role`,
+    /// `title`, `category`, `createdAt`, `storagePath`, `uploadedBy`,
+    /// `immutable`) is not in this list.
+    function caseDocumentLifecycleKeysOnly(next, prev) {
       return prev.get('immutable', false) == true
         && next.get('immutable', false) == true
         && prev.uploadedBy == next.uploadedBy
-        && next.diff(prev).affectedKeys().hasOnly(['supersededByDocId', 'supersededAt']);
+        && next.diff(prev).affectedKeys().hasOnly([
+          'supersededByDocId',
+          'supersededAt',
+          'superseded',
+          'deleted',
+          'deletedAt',
+          'updatedAt',
+        ]);
     }
 
     /// Read/mutate case-scoped data for authenticated participants.
@@ -210,6 +224,32 @@ service cloud.firestore {
 
     function canMutateCaseData(caseId) {
       return canAccessCase(caseId) && !isAttorney();
+    }
+
+    /// After case merge, clients clear `mergeFromCaseId` via FieldValue.delete (absent in new doc).
+    function userMergeFromCaseIdOk() {
+      let prev = resource.data.get('mergeFromCaseId', '');
+      return prev == request.resource.data.get('mergeFromCaseId', '')
+        || (prev != '' && !('mergeFromCaseId' in request.resource.data))
+        || (prev != '' && request.resource.data.get('mergeFromCaseId', '') == '');
+    }
+
+    function validFamilyPlanCategory(cat) {
+      return cat in [
+        'sleepover',
+        'sports_practice',
+        'game',
+        'doctor',
+        'school',
+        'pickup_dropoff',
+        'vacation',
+        'reminder',
+        'general'
+      ];
+    }
+
+    function familyPlanTitleOk(t) {
+      return t is string && t.size() > 0 && t.size() <= 200;
     }
 
     function validExpenseStatus(status) {
@@ -257,7 +297,11 @@ service cloud.firestore {
         && data.immutable == true
         && (!('messageSubtype' in data)
           || validMessageSubtype(data.messageSubtype))
-        && data.keys().hasAll(['senderId', 'createdAt', 'text', 'type', 'immutable']);
+        && data.keys().hasAll(['senderId', 'createdAt', 'text', 'type', 'immutable'])
+        && (
+          data.createdAt == request.time
+          || data.createdAt is timestamp
+        );
     }
 
     // Conversation merges: core fields plus optional keys some builds or CF may set.
@@ -308,6 +352,20 @@ service cloud.firestore {
         || (intendedPhone != '' && authPhone != '' && intendedPhone == authPhone);
     }
 
+    /// Pending invite addressed to this phone (SMS / `toPhone`) or intended recipient map.
+    function caseInviteAddressedToAuth() {
+      return signedIn()
+        && resource.data.get('status', '') == 'pending'
+        && (
+          (
+            request.auth.token.phone_number != null
+            && resource.data.get('toPhone', '') != ''
+            && resource.data.get('toPhone', '') == request.auth.token.phone_number
+          )
+          || inviteMatchesCurrentUser(resource.data)
+        );
+    }
+
     match /caseInvites/{inviteId} {
       function caseInviteReader() {
         return resource.data.get('createdBy', '') == request.auth.uid
@@ -345,7 +403,8 @@ service cloud.firestore {
           && request.resource.data.expiresAt > request.time;
       }
 
-      allow read: if signedIn() && caseInviteReader();
+      allow read: if signedIn()
+        && (caseInviteReader() || caseInviteAddressedToAuth());
 
       allow create: if signedIn()
         && request.resource.data.caseId is string
@@ -372,6 +431,28 @@ service cloud.firestore {
     // Short coparent invite codes — managed only by Cloud Functions (Admin SDK).
     match /coparentInviteCodes/{code} {
       allow read, write: if false;
+    }
+
+    /// Universal-link / deep-link co-parent invites — written only by Cloud Functions.
+    /// Senders read their own pending rows (see [profile_screen] pending-invite detection).
+    match /coparentInvites/{token} {
+      allow read: if signedIn()
+        && resource.data.keys().hasAll(['senderUid', 'caseId', 'status'])
+        && resource.data.senderUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // users/{uid}/childPrivate — private child photo index (ChildPrivatePhotoService)
+    // Declared before `match /users/{userId}` so reads/listeners are not tied to
+    // parent profile document semantics.
+    // -------------------------------------------------------------------------
+
+    match /users/{userId}/childPrivate/{childId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId
+        && request.resource.data.get('uploadedByUid', request.auth.uid) == request.auth.uid
+        && (!('photoUrls' in request.resource.data) || request.resource.data.photoUrls is list);
     }
 
     // -------------------------------------------------------------------------
@@ -414,9 +495,12 @@ service cloud.firestore {
           );
       }
 
+      /// 'attorney' is set server-side for counsel accounts (registerAttorneyAccount,
+      /// admin grants, invite accept); clients must still be able to merge their own
+      /// profile fields while it is present on the document.
       function userAccessLevelOk() {
         let al = request.resource.data.get('accessLevel', 'free');
-        return al == 'free' || al == 'subscription' || al == 'lifetime';
+        return al == 'free' || al == 'subscription' || al == 'lifetime' || al == 'attorney';
       }
 
       /// Normalizes legacy `role: null` / missing / invalid to `parent` so
@@ -464,7 +548,7 @@ service cloud.firestore {
         && accountTypeOk()
         && profilePhotoUrlOk()
         && request.resource.data.get('caseId', '') == resource.data.get('caseId', '')
-        && request.resource.data.get('mergeFromCaseId', '') == resource.data.get('mergeFromCaseId', '');
+        && userMergeFromCaseIdOk();
       allow delete: if false;
 
       /// User-owned PDFs (custody court summaries). Storage: `users/{uid}/documents/{id}.pdf`.
@@ -493,16 +577,6 @@ service cloud.firestore {
       match /cases/{caseLinkId} {
         allow read: if isSelf(userId);
         allow create, update, delete: if false;
-      }
-
-      /// Private per-user child photo metadata (not shared with co-parent via case doc).
-      /// Storage paths: `users/{uid}/children/{childId}/photos/...`.
-      match /childPrivate/{childId} {
-        allow read, delete: if isSelf(userId);
-        allow create, update: if isSelf(userId)
-          && request.resource.data.get('uploadedByUid', request.auth.uid) == request.auth.uid
-          && request.resource.data.uploadedByUid == request.auth.uid
-          && (!('photoUrls' in request.resource.data) || request.resource.data.photoUrls is list);
       }
     }
 
@@ -641,7 +715,11 @@ service cloud.firestore {
       match /exchanges/{eid} {
         allow read: if ledgerCaseRead(caseId);
         allow create, update: if canMutateCaseData(caseId);
-        allow delete: if false;
+        /// Creator can delete — covers ledger-write rollback in
+        /// [ExchangeService] and user-initiated removal of an exchange they
+        /// authored. Other parents cannot delete each other's exchange rows.
+        allow delete: if canMutateCaseData(caseId)
+          && resource.data.get('createdBy', '') == request.auth.uid;
 
         match /timeline/{tid} {
           allow read: if ledgerCaseRead(caseId);
@@ -653,13 +731,29 @@ service cloud.firestore {
       match /exchange_checkins/{cid} {
         allow read: if ledgerCaseRead(caseId);
         allow create: if canMutateCaseData(caseId);
-        allow update, delete: if false;
+        allow update: if false;
+        /// Author may delete — covers ledger-write rollback in
+        /// [ExchangeCheckinService.submitCheckIn]. The append-only ledger
+        /// retains the canonical record.
+        allow delete: if canMutateCaseData(caseId)
+          && resource.data.get('userId', '') == request.auth.uid;
       }
 
       match /legalSummaries/{sid} {
         allow read: if ledgerCaseRead(caseId);
-        allow create: if canMutateCaseData(caseId);
-        allow update, delete: if false;
+        /// Parents (`canMutateCaseData`) write parent-side summaries; counsel
+        /// linked to the matter via `users/{uid}/cases/{caseId}` may also
+        /// generate attorney briefs from the conversation thread. Both paths
+        /// must own the `createdBy` field.
+        allow create: if signedIn()
+          && (canMutateCaseData(caseId) || isAttorneyLinkedToCase(caseId))
+          && request.resource.data.get('createdBy', request.auth.uid) == request.auth.uid;
+        allow update: if false;
+        /// Author may delete — covers ledger-write rollback in
+        /// [LegalSummaryService] and user-initiated removal of their own
+        /// generated summary.
+        allow delete: if signedIn()
+          && resource.data.get('createdBy', '') == request.auth.uid;
       }
 
       match /documents/{docId} {
@@ -668,14 +762,30 @@ service cloud.firestore {
         allow create: if ledgerCaseRead(caseId)
           && validCaseDocumentCreate(caseId, request.resource.data);
 
+        /// Lifecycle update — uploader marks the row superseded or soft-deleted.
+        /// Canonical immutable fields (caseId/fileUrl/role/title/category/...)
+        /// stay locked via [caseDocumentLifecycleKeysOnly].
         allow update: if ledgerCaseRead(caseId)
-          && resource.data.get('immutable', false) == true
-          && request.resource.data.get('immutable', false) == true
-          && !isAttorney()
-          && isParticipant(caseId)
-          && caseDocumentSupersedeKeysOnly(request.resource.data, resource.data)
-          && request.resource.data.supersededByDocId is string
-          && request.resource.data.supersededAt is timestamp;
+          && resource.data.uploadedBy == request.auth.uid
+          && caseDocumentLifecycleKeysOnly(request.resource.data, resource.data)
+          && (
+            // supersede branch — chain to a newer doc id
+            (
+              request.resource.data.get('supersededAt', null) is timestamp
+              && (
+                !('supersededByDocId' in request.resource.data)
+                || request.resource.data.supersededByDocId is string
+              )
+            )
+            // soft-delete branch — hide from default list, retain audit row
+            || (
+              request.resource.data.get('deleted', false) == true
+              && (
+                !('deletedAt' in request.resource.data)
+                || request.resource.data.deletedAt is timestamp
+              )
+            )
+          );
 
         allow delete: if ledgerCaseRead(caseId)
           && resource.data.uploadedBy == request.auth.uid;
@@ -691,6 +801,140 @@ service cloud.firestore {
         allow read: if ledgerCaseRead(caseId);
         allow create, update: if canMutateCaseData(caseId);
         allow delete: if canMutateCaseData(caseId);
+      }
+
+      /// Active custody rule doc (`active`) — [CustodyScheduleService].
+      match /custody_schedule/{docId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if canMutateCaseData(caseId);
+      }
+
+      /// Per-day overrides — canonical path (`custody_day_overrides`).
+      match /custody_day_overrides/{dayKey} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update: if canMutateCaseData(caseId)
+          && request.resource.data.get('assignedParentUserId', '') is string
+          && request.resource.data.get('assignedParentUserId', '').size() > 0
+          && request.resource.data.get('assignedParentUserId', '').size() <= 128;
+        allow delete: if canMutateCaseData(caseId);
+      }
+
+      /// Optional check-in photo / metadata keyed by `case_events` id — [CheckInService].
+      match /check_in_enrichments/{ledgerEventId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create: if canMutateCaseData(caseId)
+          && request.resource.data.photoUrl is string
+          && request.resource.data.photoUrl.size() > 0
+          && request.resource.data.photoUrl.size() <= 2500
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.keys().hasOnly(['photoUrl', 'updatedAt']);
+        allow update: if canMutateCaseData(caseId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photoUrl', 'updatedAt'])
+          && request.resource.data.photoUrl is string
+          && request.resource.data.photoUrl.size() > 0
+          && request.resource.data.photoUrl.size() <= 2500
+          && request.resource.data.updatedAt is timestamp;
+        allow delete: if canMutateCaseData(caseId);
+      }
+
+      /// Shared co-parent calendar plans for a local calendar day (`dateKey` yyyy-MM-dd).
+      match /family_plans/{planId} {
+        allow read: if ledgerCaseRead(caseId);
+
+        function validFamilyPlanCreate() {
+          let d = request.resource.data;
+          return d.caseId == caseId
+            && d.dateKey is string
+            && d.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && d.title is string
+            && d.title.size() > 0
+            && d.title.size() <= 200
+            && d.category is string
+            && d.category.size() > 0
+            && d.category.size() <= 48
+            && d.startAt is timestamp
+            && (!('endAt' in d) || d.endAt == null || d.endAt is timestamp)
+            && (!('description' in d) || (d.description is string && d.description.size() <= 4000))
+            && (!('location' in d) || (d.location is string && d.location.size() <= 400))
+            && (!('childIds' in d) || (d.childIds is list && d.childIds.size() <= 24))
+            && d.status == 'scheduled'
+            && d.createdByUid == request.auth.uid
+            && d.createdByName is string
+            && d.createdByName.size() <= 120;
+        }
+
+        allow create: if canMutateCaseData(caseId) && validFamilyPlanCreate();
+
+        allow update: if canMutateCaseData(caseId)
+          && resource.data.createdByUid == request.resource.data.createdByUid
+          && resource.data.caseId == request.resource.data.caseId
+          && resource.data.dateKey == request.resource.data.dateKey;
+
+        allow delete: if canMutateCaseData(caseId);
+      }
+
+      /// Legacy shared calendar events (older builds). Prefer `family_plans` for new data.
+      match /family_plan_events/{eid} {
+        allow read: if ledgerCaseRead(caseId);
+
+        allow create: if canMutateCaseData(caseId)
+          && request.resource.data.createdBy == request.auth.uid
+          && familyPlanTitleOk(request.resource.data.title)
+          && request.resource.data.category is string
+          && validFamilyPlanCategory(request.resource.data.category)
+          && request.resource.data.startAt is timestamp
+          && request.resource.data.childIds is list
+          && request.resource.data.childIds.size() <= 24
+          && request.resource.data.location is string
+          && request.resource.data.location.size() <= 500
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 4000
+          && (!('status' in request.resource.data) || request.resource.data.status == 'active')
+          && (!('endAt' in request.resource.data) || (
+            request.resource.data.endAt is timestamp
+            && request.resource.data.endAt > request.resource.data.startAt
+          ))
+          && (!('attachmentUrl' in request.resource.data) || (
+            request.resource.data.attachmentUrl is string
+            && request.resource.data.attachmentUrl.size() <= 2000
+          ));
+
+        allow update: if canMutateCaseData(caseId)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'title',
+              'description',
+              'category',
+              'startAt',
+              'endAt',
+              'childIds',
+              'location',
+              'status',
+              'updatedAt',
+              'attachmentUrl'
+            ])
+          && familyPlanTitleOk(request.resource.data.title)
+          && request.resource.data.category is string
+          && validFamilyPlanCategory(request.resource.data.category)
+          && request.resource.data.startAt is timestamp
+          && request.resource.data.childIds is list
+          && request.resource.data.childIds.size() <= 24
+          && request.resource.data.location is string
+          && request.resource.data.location.size() <= 500
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 4000
+          && request.resource.data.status in ['active', 'cancelled']
+          && (!('endAt' in request.resource.data) || (
+            request.resource.data.endAt is timestamp
+            && request.resource.data.endAt > request.resource.data.startAt
+          ))
+          && (!('attachmentUrl' in request.resource.data) || (
+            request.resource.data.attachmentUrl is string
+            && request.resource.data.attachmentUrl.size() <= 2000
+          ));
+
+        allow delete: if false;
       }
 
       /// Holiday custody overrides (`documentId` = local yyyy-MM-dd; `date` is calendar anchor).
@@ -875,7 +1119,12 @@ service cloud.firestore {
           'finalized',
         ];
 
-      allow delete: if false;
+      /// Creator may delete their own proposal while it is still `pending`
+      /// (covers ledger-write rollback in [ProposalService.createProposal] and
+      /// user-initiated delete of an unsubmitted draft).
+      allow delete: if signedIn()
+        && resource.data.get('createdBy', '') == request.auth.uid
+        && resource.data.get('status', '') == 'pending';
 
       match /messages/{messageId} {
         allow read: if signedIn()
@@ -892,7 +1141,13 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/proposals/$(proposalId)).data.caseId is string
           && ledgerCaseRead(get(/databases/$(database)/documents/proposals/$(proposalId)).data.caseId);
 
-        allow update, delete: if false;
+        allow update: if false;
+
+        /// Sender may delete their own message — covers ledger-write rollback
+        /// in [ProposalService.sendMessage]. Read history is preserved by the
+        /// case timeline (immutable ledger).
+        allow delete: if signedIn()
+          && resource.data.get('senderId', '') == request.auth.uid;
       }
     }
 
@@ -975,6 +1230,17 @@ service cloud.firestore {
         allow update: if signedIn() && userId == request.auth.uid;
         allow delete: if false;
       }
+    }
+
+    // Admin audit + refund logs — Cloud Functions (Admin SDK) only.
+    match /adminAuditLog/{entryId} {
+      allow read, write: if false;
+    }
+    match /adminRefunds/{refundId} {
+      allow read, write: if false;
+    }
+    match /adminInvites/{inviteId} {
+      allow read, write: if false;
     }
   }
 }

@@ -7,12 +7,13 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../models/case_event.dart';
 import 'ai_service.dart';
+import 'attorney_pdf_branding_service.dart';
 import 'case_document_service.dart';
 import 'case_event_service.dart';
 import 'case_messaging_service.dart';
 import 'timeline_actor_resolver.dart';
 
-/// Counsel-configured export: date range + section picks, monochrome court-style PDF.
+/// Counsel-configured export: date range + section picks, court-grade PDF.
 class AttorneyExportCaseReportConfig {
   AttorneyExportCaseReportConfig({
     required this.rangeStartInclusive,
@@ -56,14 +57,16 @@ class AttorneyExportCaseReportConfig {
       includeDocuments;
 }
 
-/// Builds a structured printable report scoped to [caseId] and [config].
+/// Builds a court-grade printable record scoped to [caseId] and [config]:
+/// formal caption page, table of contents, numbered exhibits-style sections,
+/// and a closing certification of records page.
 class AttorneyExportCaseReportPdfService {
   AttorneyExportCaseReportPdfService._();
 
-  static final _dateFmt = DateFormat.yMMMd();
+  static final _dateFmt = DateFormat('MMMM d, yyyy');
   static final _dateTimeFmt = DateFormat('MMMM d, yyyy · h:mm a');
   static final _isoFmt = DateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
-  static const double _margin = 54;
+  static const double _margin = 72; // 1-inch court margins
 
   static Future<void> _ensureEvents(String caseId) async {
     var list = await CaseEventService.fetchCaseEvents(caseId);
@@ -93,16 +96,17 @@ class AttorneyExportCaseReportPdfService {
     return names.isEmpty ? 'Not specified on file' : names.join(', ');
   }
 
-  static String _partiesVsLine(
+  static (String, String) _partyNames(
     List<String> memberIds,
     Map<String, TimelineActor> actors,
   ) {
-    if (memberIds.isEmpty) return 'Parties not specified';
-    final a = actors[memberIds.first]?.fullName ?? 'Parent A';
+    final a = memberIds.isNotEmpty
+        ? (actors[memberIds.first]?.fullName ?? 'Parent A')
+        : 'Parent A';
     final b = memberIds.length > 1
         ? (actors[memberIds[1]]?.fullName ?? 'Parent B')
         : 'Parent B';
-    return '$a vs $b';
+    return (a, b);
   }
 
   static Future<Uint8List> buildPdfBytes({
@@ -122,11 +126,20 @@ class AttorneyExportCaseReportPdfService {
         List<String>.from(caseMap?['memberIds'] ?? caseMap?['members'] ?? []);
 
     final actors = await TimelineActor.loadMany(memberIds);
-    final partiesLine = _partiesVsLine(memberIds, actors);
+    final (partyA, partyB) = _partyNames(memberIds, actors);
+    final partiesLine = '$partyA and $partyB';
     final childrenLine = _childNamesLine(caseMap);
     final rangeLabel =
-        '${_dateFmt.format(config._startDay)} — ${_dateFmt.format(config._endDay)}';
+        '${_dateFmt.format(config._startDay)} through ${_dateFmt.format(config._endDay)}';
     final generatedAt = DateTime.now();
+
+    // Counsel letterhead (firm, bar number) for the caption + certification.
+    AttorneyPdfBrandData? brand;
+    try {
+      brand = await AttorneyPdfBrandingService.loadForCurrentUser();
+    } catch (_) {
+      brand = null;
+    }
 
     final messages = config.includeMessages
         ? await CaseMessagingService.fetchMessagesChronological(
@@ -197,19 +210,19 @@ class AttorneyExportCaseReportPdfService {
           .toList();
       final metrics = StringBuffer()
         ..writeln(
-          'Reporting period counts (automated):\n'
-          '• Documented custody/timeline rows in period: ${eventsInRange.length}\n'
-          '• Missed exchange events (ledger): $missedInPeriod\n'
-          '• Messages in period with legal flags recorded: $flaggedInPeriod\n',
+          'Reporting period counts (system-computed):\n'
+          '•  Documented timeline entries in period: ${eventsInRange.length}\n'
+          '•  Missed exchange events recorded: $missedInPeriod\n'
+          '•  Messages bearing legal flags: $flaggedInPeriod\n',
         );
       if (lines.isEmpty) {
         summaryText =
-            '${metrics.toString().trim()}\n\nNo message text falls within the selected range; narrative summary cannot be generated from transcripts.';
+            '${metrics.toString().trim()}\n\nNo message text falls within the selected range; a narrative summary cannot be generated from transcripts.';
       } else {
         try {
           final ai = await AiService.generateCourtSummary(lines);
           summaryText =
-              '${metrics.toString().trim()}\n\nNarrative summary (neutral tone; AI-assisted):\n\n$ai';
+              '${metrics.toString().trim()}\n\nNarrative summary (neutral tone; AI-assisted, for reference only):\n\n$ai';
         } catch (_) {
           summaryText =
               '${metrics.toString().trim()}\n\n${AiService.insightsUnavailableMessage}';
@@ -217,76 +230,60 @@ class AttorneyExportCaseReportPdfService {
       }
     }
 
-    final pdf = pw.Document();
+    // Serif theme — court filings convention.
+    final theme = pw.ThemeData.withFont(
+      base: pw.Font.times(),
+      bold: pw.Font.timesBold(),
+      italic: pw.Font.timesItalic(),
+      boldItalic: pw.Font.timesBoldItalic(),
+    );
 
+    // Section plan (Roman numerals) drives TOC + headings.
+    final sections = <(String, String)>[
+      if (config.includeSummary)
+        ('I', 'Summary of Reporting Period'),
+      if (config.includeTimeline)
+        (_roman(1 + (config.includeSummary ? 1 : 0)), 'Chronological Record of Events'),
+      if (config.includeMessages)
+        (
+          _roman(1 +
+              (config.includeSummary ? 1 : 0) +
+              (config.includeTimeline ? 1 : 0)),
+          'Communication Log (Verbatim)'
+        ),
+      if (config.includeDocuments)
+        (
+          _roman(1 +
+              (config.includeSummary ? 1 : 0) +
+              (config.includeTimeline ? 1 : 0) +
+              (config.includeMessages ? 1 : 0)),
+          'Index of Documents on File'
+        ),
+    ];
+    final certNumeral = _roman(sections.length + 1);
+
+    final pdf = pw.Document(theme: theme);
+
+    // ---------------------------------------------------------------- caption
     pdf.addPage(
       pw.Page(
         pageFormat: PdfPageFormat.letter,
         margin: const pw.EdgeInsets.all(_margin),
-        build: (_) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.center,
-          children: [
-            pw.Spacer(),
-            pw.Text(
-              'CASE EXPORT',
-              style: pw.TextStyle(
-                fontSize: 11,
-                fontWeight: pw.FontWeight.bold,
-                letterSpacing: 4,
-                color: PdfColors.grey800,
-              ),
-            ),
-            pw.SizedBox(height: 28),
-            pw.Text(
-              partiesLine,
-              style: pw.TextStyle(
-                fontSize: 18,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.black,
-              ),
-              textAlign: pw.TextAlign.center,
-            ),
-            pw.SizedBox(height: 24),
-            _coverRow('Child / children', childrenLine),
-            pw.SizedBox(height: 10),
-            _coverRow('Reporting period', rangeLabel),
-            pw.SizedBox(height: 10),
-            _coverRow(
-              'Generated',
-              _dateTimeFmt.format(generatedAt.toLocal()),
-            ),
-            pw.SizedBox(height: 28),
-            pw.Text(
-              'Prepared via ParentLedger',
-              style: const pw.TextStyle(
-                fontSize: 10,
-                color: PdfColors.grey700,
-              ),
-            ),
-            pw.SizedBox(height: 8),
-            pw.Text(
-              'Case ID: $caseId',
-              style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
-              textAlign: pw.TextAlign.center,
-            ),
-            pw.Spacer(),
-            pw.Padding(
-              padding: const pw.EdgeInsets.only(bottom: 12),
-              child: pw.Text(
-                'Confidential · Attorney work product context — factual system record',
-                style: pw.TextStyle(
-                  fontSize: 8,
-                  color: PdfColors.grey700,
-                  fontStyle: pw.FontStyle.italic,
-                ),
-                textAlign: pw.TextAlign.center,
-              ),
-            ),
-          ],
+        build: (_) => _captionPage(
+          partyA: partyA,
+          partyB: partyB,
+          childrenLine: childrenLine,
+          rangeLabel: rangeLabel,
+          caseId: caseId,
+          generatedAt: generatedAt,
+          brand: brand,
+          sections: sections,
+          certNumeral: certNumeral,
         ),
       ),
     );
 
+    // ---------------------------------------------------------------- body
     pdf.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.letter,
@@ -295,13 +292,23 @@ class AttorneyExportCaseReportPdfService {
         header: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Text(
-              partiesLine,
-              style: pw.TextStyle(
-                  fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.black),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'In re: $partiesLine',
+                  style: pw.TextStyle(
+                      fontSize: 9, fontWeight: pw.FontWeight.bold),
+                ),
+                pw.Text(
+                  'Co-Parenting Record Report',
+                  style: const pw.TextStyle(
+                      fontSize: 8, color: PdfColors.grey800),
+                ),
+              ],
             ),
             pw.Text(
-              'Period $rangeLabel',
+              'Reporting period: $rangeLabel',
               style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
             ),
             pw.Divider(thickness: 0.5, color: PdfColors.grey600),
@@ -310,66 +317,67 @@ class AttorneyExportCaseReportPdfService {
         footer: (ctx) => _buildFooter(ctx, caseId, generatedAt),
         build: (_) {
           final w = <pw.Widget>[];
+          var si = 0;
 
           if (config.includeSummary) {
+            final (n, t) = sections[si++];
             w.addAll([
-              _sectionHeading('SUMMARY'),
-              pw.SizedBox(height: 8),
+              _sectionHeading(n, t),
+              pw.SizedBox(height: 10),
               pw.Text(
                 summaryText,
                 style: const pw.TextStyle(
-                  fontSize: 10,
-                  lineSpacing: 1.35,
-                  color: PdfColors.black,
+                  fontSize: 11,
+                  lineSpacing: 2.4,
                 ),
               ),
-              pw.SizedBox(height: 16),
-              pw.Divider(color: PdfColors.grey500, thickness: 0.5),
-              pw.SizedBox(height: 16),
+              _sectionDivider(),
             ]);
           }
 
           if (config.includeTimeline) {
+            final (n, t) = sections[si++];
             w.addAll([
-              _sectionHeading('TIMELINE'),
+              _sectionHeading(n, t),
               pw.SizedBox(height: 6),
               pw.Text(
-                'Chronological ledger entries (case_events) within the reporting period.',
+                'Chronological ledger entries recorded by the ParentLedger system '
+                'within the reporting period. Entries are numbered for citation.',
                 style: _meta(),
               ),
-              pw.SizedBox(height: 10),
+              pw.SizedBox(height: 12),
               ..._timelineBlocks(eventsInRange, actors),
-              pw.SizedBox(height: 16),
-              pw.Divider(color: PdfColors.grey500, thickness: 0.5),
-              pw.SizedBox(height: 16),
+              _sectionDivider(),
             ]);
           }
 
           if (config.includeMessages) {
+            final (n, t) = sections[si++];
             w.addAll([
-              _sectionHeading('MESSAGES'),
+              _sectionHeading(n, t),
               pw.SizedBox(height: 6),
               pw.Text(
-                'Primary conversation — verbatim text as stored. Senders shown as resolved display names when available.',
+                'Primary conversation transcript, reproduced verbatim as stored. '
+                'Sender names resolved from account profiles. Entries are numbered for citation.',
                 style: _meta(),
               ),
-              pw.SizedBox(height: 10),
+              pw.SizedBox(height: 12),
               ..._messageBlocks(messages, senderActors),
-              pw.SizedBox(height: 16),
-              pw.Divider(color: PdfColors.grey500, thickness: 0.5),
-              pw.SizedBox(height: 16),
+              _sectionDivider(),
             ]);
           }
 
           if (config.includeDocuments) {
+            final (n, t) = sections[si++];
             w.addAll([
-              _sectionHeading('DOCUMENTS'),
+              _sectionHeading(n, t),
               pw.SizedBox(height: 6),
               pw.Text(
-                'Library index for uploads with recorded timestamps in period. Binary files are stored separately; this section lists titles and metadata only.',
+                'Index of document library entries with recorded timestamps within the period. '
+                'Binary files are stored separately; this index lists titles and metadata of record.',
                 style: _meta(),
               ),
-              pw.SizedBox(height: 10),
+              pw.SizedBox(height: 12),
               _documentsTable(documentRows, docActors),
             ]);
           }
@@ -379,33 +387,335 @@ class AttorneyExportCaseReportPdfService {
       ),
     );
 
+    // ---------------------------------------------------------- certification
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.letter,
+        margin: const pw.EdgeInsets.all(_margin),
+        build: (_) => _certificationPage(
+          numeral: certNumeral,
+          partiesLine: partiesLine,
+          rangeLabel: rangeLabel,
+          caseId: caseId,
+          generatedAt: generatedAt,
+          brand: brand,
+          counts: (
+            timeline: eventsInRange.length,
+            messages: messages.length,
+            documents: documentRows.length,
+          ),
+          included: config,
+        ),
+      ),
+    );
+
     return Uint8List.fromList(await pdf.save());
   }
 
-  static pw.Widget _coverRow(String k, String v) {
+  static String _roman(int n) {
+    const numerals = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+    return (n >= 1 && n <= numerals.length) ? numerals[n - 1] : '$n';
+  }
+
+  // -------------------------------------------------------------- caption pg
+
+  static pw.Widget _captionPage({
+    required String partyA,
+    required String partyB,
+    required String childrenLine,
+    required String rangeLabel,
+    required String caseId,
+    required DateTime generatedAt,
+    required AttorneyPdfBrandData? brand,
+    required List<(String, String)> sections,
+    required String certNumeral,
+  }) {
+    pw.Widget kv(String k, String v) => pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 6),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.SizedBox(
+                width: 170,
+                child: pw.Text(
+                  '$k:',
+                  style: pw.TextStyle(
+                      fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+                ),
+              ),
+              pw.Expanded(
+                child: pw.Text(v, style: const pw.TextStyle(fontSize: 10.5)),
+              ),
+            ],
+          ),
+        );
+
     return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
-        pw.Text(
-          k.toUpperCase(),
-          style: const pw.TextStyle(
-            fontSize: 8,
-            color: PdfColors.grey700,
-            letterSpacing: 1.2,
+        pw.SizedBox(height: 8),
+        pw.Center(
+          child: pw.Text(
+            'CO-PARENTING RECORD REPORT',
+            style: pw.TextStyle(
+              fontSize: 15,
+              fontWeight: pw.FontWeight.bold,
+              letterSpacing: 1.6,
+            ),
           ),
         ),
         pw.SizedBox(height: 4),
-        pw.Text(
-          v,
-          style: pw.TextStyle(
-            fontSize: 12,
-            fontWeight: pw.FontWeight.bold,
-            color: PdfColors.black,
+        pw.Center(
+          child: pw.Text(
+            'Certified System Record — ParentLedger',
+            style: pw.TextStyle(
+              fontSize: 10,
+              fontStyle: pw.FontStyle.italic,
+              color: PdfColors.grey800,
+            ),
           ),
-          textAlign: pw.TextAlign.center,
+        ),
+        pw.SizedBox(height: 24),
+        // Formal caption box
+        pw.Container(
+          decoration: pw.BoxDecoration(
+            border: pw.Border.all(color: PdfColors.black, width: 1),
+          ),
+          padding: const pw.EdgeInsets.all(18),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Center(
+                child: pw.Text(
+                  'IN THE MATTER OF THE PARENTING RECORDS OF',
+                  style: pw.TextStyle(
+                    fontSize: 10,
+                    letterSpacing: 1.1,
+                    color: PdfColors.grey800,
+                  ),
+                ),
+              ),
+              pw.SizedBox(height: 12),
+              pw.Center(
+                child: pw.Text(
+                  partyA.toUpperCase(),
+                  style: pw.TextStyle(
+                      fontSize: 13, fontWeight: pw.FontWeight.bold),
+                ),
+              ),
+              pw.SizedBox(height: 4),
+              pw.Center(
+                child: pw.Text(
+                  '— and —',
+                  style: const pw.TextStyle(
+                      fontSize: 10, color: PdfColors.grey800),
+                ),
+              ),
+              pw.SizedBox(height: 4),
+              pw.Center(
+                child: pw.Text(
+                  partyB.toUpperCase(),
+                  style: pw.TextStyle(
+                      fontSize: 13, fontWeight: pw.FontWeight.bold),
+                ),
+              ),
+              pw.SizedBox(height: 16),
+              pw.Divider(thickness: 0.5, color: PdfColors.grey600),
+              pw.SizedBox(height: 10),
+              kv('Minor child(ren)', childrenLine),
+              kv('Reporting period', rangeLabel),
+              kv('System case reference', caseId),
+              kv('Report generated', _dateTimeFmt.format(generatedAt.toLocal())),
+            ],
+          ),
+        ),
+        pw.SizedBox(height: 22),
+        // Prepared-by block (counsel letterhead)
+        if (brand != null) ...[
+          pw.Text(
+            'PREPARED FOR / BY COUNSEL',
+            style: pw.TextStyle(
+              fontSize: 9,
+              fontWeight: pw.FontWeight.bold,
+              letterSpacing: 1.2,
+              color: PdfColors.grey800,
+            ),
+          ),
+          pw.SizedBox(height: 6),
+          pw.Text(
+            brand.attorneyName,
+            style:
+                pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+          ),
+          if (brand.firmName.isNotEmpty)
+            pw.Text(brand.firmName, style: const pw.TextStyle(fontSize: 10)),
+          if (brand.barNumber.isNotEmpty)
+            pw.Text('Bar No. ${brand.barNumber}',
+                style: const pw.TextStyle(fontSize: 10)),
+          if (brand.jurisdiction.isNotEmpty)
+            pw.Text(brand.jurisdiction,
+                style: const pw.TextStyle(fontSize: 10)),
+          if (brand.email.isNotEmpty || brand.phone.isNotEmpty)
+            pw.Text(
+              [brand.email, brand.phone]
+                  .where((s) => s.isNotEmpty)
+                  .join('  ·  '),
+              style:
+                  const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey800),
+            ),
+          pw.SizedBox(height: 18),
+        ],
+        // Table of contents
+        pw.Text(
+          'CONTENTS',
+          style: pw.TextStyle(
+            fontSize: 9,
+            fontWeight: pw.FontWeight.bold,
+            letterSpacing: 1.2,
+            color: PdfColors.grey800,
+          ),
+        ),
+        pw.SizedBox(height: 6),
+        ...sections.map(
+          (s) => pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 4),
+            child: pw.Text(
+              '${s.$1}.   ${s.$2}',
+              style: const pw.TextStyle(fontSize: 10.5),
+            ),
+          ),
+        ),
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 4),
+          child: pw.Text(
+            '$certNumeral.   Certification of Records',
+            style: const pw.TextStyle(fontSize: 10.5),
+          ),
+        ),
+        pw.Spacer(),
+        pw.Center(
+          child: pw.Text(
+            'CONFIDENTIAL — Prepared for legal review. '
+            'Factual system record generated without manual alteration.',
+            style: pw.TextStyle(
+              fontSize: 8,
+              fontStyle: pw.FontStyle.italic,
+              color: PdfColors.grey700,
+            ),
+            textAlign: pw.TextAlign.center,
+          ),
         ),
       ],
     );
   }
+
+  // ----------------------------------------------------------- certification
+
+  static pw.Widget _certificationPage({
+    required String numeral,
+    required String partiesLine,
+    required String rangeLabel,
+    required String caseId,
+    required DateTime generatedAt,
+    required AttorneyPdfBrandData? brand,
+    required ({int timeline, int messages, int documents}) counts,
+    required AttorneyExportCaseReportConfig included,
+  }) {
+    final body = StringBuffer()
+      ..write(
+          'I hereby certify that this report was generated directly from the '
+          'ParentLedger electronic record-keeping system for the matter of '
+          '$partiesLine (system case reference $caseId), covering the reporting '
+          'period of $rangeLabel. ')
+      ..write(
+          'The contents of this report were produced by automated export on '
+          '${_dateTimeFmt.format(generatedAt.toLocal())} without manual '
+          'alteration of the underlying records. ')
+      ..write('The export includes: ');
+    final parts = <String>[
+      if (included.includeTimeline)
+        '${counts.timeline} chronological timeline entr${counts.timeline == 1 ? 'y' : 'ies'}',
+      if (included.includeMessages)
+        '${counts.messages} message record${counts.messages == 1 ? '' : 's'} reproduced verbatim',
+      if (included.includeDocuments)
+        '${counts.documents} document index entr${counts.documents == 1 ? 'y' : 'ies'}',
+      if (included.includeSummary)
+        'a system-computed summary of period activity',
+    ];
+    body
+      ..write(parts.join('; '))
+      ..write('. ')
+      ..write(
+          'Timestamps reflect the moment each record was committed to the '
+          'system and are preserved in both local time and UTC where noted.');
+
+    pw.Widget sigLine(String label) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Container(
+              width: 280,
+              height: 0.8,
+              color: PdfColors.black,
+            ),
+            pw.SizedBox(height: 4),
+            pw.Text(label, style: const pw.TextStyle(fontSize: 9.5)),
+          ],
+        );
+
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        _sectionHeading(numeral, 'Certification of Records'),
+        pw.SizedBox(height: 16),
+        pw.Text(
+          body.toString(),
+          style: const pw.TextStyle(fontSize: 11, lineSpacing: 3.2),
+          textAlign: pw.TextAlign.justify,
+        ),
+        pw.SizedBox(height: 14),
+        pw.Text(
+          'This certification describes the mechanical integrity of the export '
+          'process. It is not testimony as to the truth of any statement '
+          'contained within the records themselves.',
+          style: pw.TextStyle(
+            fontSize: 10,
+            fontStyle: pw.FontStyle.italic,
+            lineSpacing: 2.6,
+            color: PdfColors.grey800,
+          ),
+        ),
+        pw.SizedBox(height: 48),
+        sigLine('Signature'),
+        pw.SizedBox(height: 28),
+        sigLine('Printed name and title'),
+        pw.SizedBox(height: 28),
+        sigLine('Date'),
+        if (brand != null) ...[
+          pw.SizedBox(height: 36),
+          pw.Text(
+            'Prepared in connection with the counsel account of '
+            '${brand.attorneyName}'
+            '${brand.firmName.isNotEmpty ? ', ${brand.firmName}' : ''}'
+            '${brand.barNumber.isNotEmpty ? ' (Bar No. ${brand.barNumber})' : ''}.',
+            style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey800),
+          ),
+        ],
+        pw.Spacer(),
+        pw.Center(
+          child: pw.Text(
+            'End of report.',
+            style: pw.TextStyle(
+              fontSize: 9,
+              fontStyle: pw.FontStyle.italic,
+              color: PdfColors.grey700,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------------------ shared
 
   static pw.Widget _buildFooter(
     pw.Context ctx,
@@ -425,23 +735,22 @@ class AttorneyExportCaseReportPdfService {
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text('Case ID: $caseId',
-                      style:
-                          const pw.TextStyle(fontSize: 8, color: PdfColors.grey800)),
                   pw.Text(
-                    'Generated ${_dateTimeFmt.format(generatedAt.toLocal())}',
-                    style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+                    'Case ref. $caseId · Generated ${_dateTimeFmt.format(generatedAt.toLocal())}',
+                    style: const pw.TextStyle(
+                        fontSize: 8, color: PdfColors.grey800),
                   ),
                   pw.Text(
-                    'System-generated record · Prepared via ParentLedger',
-                    style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+                    'Certified system record · ParentLedger · Confidential',
+                    style: const pw.TextStyle(
+                        fontSize: 8, color: PdfColors.grey800),
                   ),
                 ],
               ),
             ),
             pw.Text(
-              'Page ${ctx.pageNumber} / ${ctx.pagesCount}',
-              style: const pw.TextStyle(fontSize: 9, color: PdfColors.black),
+              'Page ${ctx.pageNumber} of ${ctx.pagesCount}',
+              style: const pw.TextStyle(fontSize: 9),
             ),
           ],
         ),
@@ -449,20 +758,31 @@ class AttorneyExportCaseReportPdfService {
     );
   }
 
-  static pw.Widget _sectionHeading(String title) => pw.Text(
-        title,
-        style: pw.TextStyle(
-          fontSize: 12,
-          fontWeight: pw.FontWeight.bold,
-          letterSpacing: 0.8,
-          color: PdfColors.black,
-        ),
+  static pw.Widget _sectionHeading(String numeral, String title) => pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            '$numeral.  ${title.toUpperCase()}',
+            style: pw.TextStyle(
+              fontSize: 12.5,
+              fontWeight: pw.FontWeight.bold,
+              letterSpacing: 0.6,
+            ),
+          ),
+          pw.SizedBox(height: 3),
+          pw.Container(width: 120, height: 1.2, color: PdfColors.black),
+        ],
+      );
+
+  static pw.Widget _sectionDivider() => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 18),
+        child: pw.Divider(color: PdfColors.grey500, thickness: 0.5),
       );
 
   static pw.TextStyle _meta() => const pw.TextStyle(
-        fontSize: 8.5,
+        fontSize: 9,
         color: PdfColors.grey800,
-        lineSpacing: 1.25,
+        lineSpacing: 1.6,
       );
 
   static List<pw.Widget> _timelineBlocks(
@@ -474,7 +794,7 @@ class AttorneyExportCaseReportPdfService {
         pw.Text(
           'No ledger events recorded in this period.',
           style: pw.TextStyle(
-            fontSize: 10,
+            fontSize: 10.5,
             fontStyle: pw.FontStyle.italic,
             color: PdfColors.grey700,
           ),
@@ -482,7 +802,9 @@ class AttorneyExportCaseReportPdfService {
       ];
     }
     final out = <pw.Widget>[];
+    var i = 0;
     for (final e in events) {
+      i++;
       final actorName = e.actorName.isNotEmpty
           ? e.actorName
           : (actors[e.actorId]?.fullName ?? e.actorId);
@@ -490,48 +812,51 @@ class AttorneyExportCaseReportPdfService {
       out.add(
         pw.Container(
           margin: const pw.EdgeInsets.only(bottom: 10),
-          padding: const pw.EdgeInsets.all(8),
-          decoration: pw.BoxDecoration(
-            border: pw.Border.all(color: PdfColors.grey400, width: 0.4),
+          padding: const pw.EdgeInsets.fromLTRB(10, 8, 10, 8),
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(
+              left: pw.BorderSide(color: PdfColors.black, width: 1.4),
+              top: pw.BorderSide(color: PdfColors.grey400, width: 0.4),
+              right: pw.BorderSide(color: PdfColors.grey400, width: 0.4),
+              bottom: pw.BorderSide(color: PdfColors.grey400, width: 0.4),
+            ),
           ),
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Text(
-                _dateTimeFmt.format(e.createdAt.toLocal()),
-                style: pw.TextStyle(
-                  fontSize: 9,
-                  fontWeight: pw.FontWeight.bold,
-                  color: PdfColors.black,
-                ),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(
+                    'Entry $i — ${_dateTimeFmt.format(e.createdAt.toLocal())}',
+                    style: pw.TextStyle(
+                        fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  ),
+                  pw.Text(
+                    e.type,
+                    style: const pw.TextStyle(
+                        fontSize: 8.5, color: PdfColors.grey800),
+                  ),
+                ],
               ),
-              pw.Text(
-                'Type: ${e.type}',
-                style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey800),
-              ),
+              pw.SizedBox(height: 3),
               pw.Text(
                 e.title.isNotEmpty ? e.title : 'Event',
                 style: pw.TextStyle(
-                  fontSize: 10,
-                  fontWeight: pw.FontWeight.bold,
-                  color: PdfColors.black,
-                ),
+                    fontSize: 10.5, fontWeight: pw.FontWeight.bold),
               ),
-              pw.SizedBox(height: 4),
+              pw.SizedBox(height: 3),
               pw.Text(
                 desc,
-                style: const pw.TextStyle(
-                  fontSize: 9.5,
-                  lineSpacing: 1.3,
-                  color: PdfColors.black,
-                ),
+                style: const pw.TextStyle(fontSize: 10, lineSpacing: 2),
               ),
               if (actorName.isNotEmpty)
                 pw.Padding(
                   padding: const pw.EdgeInsets.only(top: 4),
                   child: pw.Text(
-                    'Actor: $actorName',
-                    style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+                    'Recorded by: $actorName',
+                    style: const pw.TextStyle(
+                        fontSize: 8.5, color: PdfColors.grey800),
                   ),
                 ),
             ],
@@ -551,7 +876,7 @@ class AttorneyExportCaseReportPdfService {
         pw.Text(
           'No messages in the selected period.',
           style: pw.TextStyle(
-            fontSize: 10,
+            fontSize: 10.5,
             fontStyle: pw.FontStyle.italic,
             color: PdfColors.grey700,
           ),
@@ -559,7 +884,9 @@ class AttorneyExportCaseReportPdfService {
       ];
     }
     final out = <pw.Widget>[];
+    var i = 0;
     for (final m in messages) {
+      i++;
       final sid = (m['senderId'] ?? '').toString();
       final ts = m['createdAt'];
       final dt = ts is Timestamp ? ts.toDate().toLocal() : DateTime.now();
@@ -572,42 +899,46 @@ class AttorneyExportCaseReportPdfService {
       out.add(
         pw.Container(
           margin: const pw.EdgeInsets.only(bottom: 10),
-          padding: const pw.EdgeInsets.all(8),
+          padding: const pw.EdgeInsets.fromLTRB(10, 8, 10, 8),
           decoration: pw.BoxDecoration(
-            border: pw.Border.all(color: PdfColors.grey400, width: 0.35),
+            border: pw.Border.all(color: PdfColors.grey400, width: 0.4),
           ),
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Text(
-                _dateTimeFmt.format(dt),
-                style: pw.TextStyle(
-                  fontSize: 9,
-                  fontWeight: pw.FontWeight.bold,
-                  color: PdfColors.black,
-                ),
-              ),
-              pw.Text(
-                'Sender: $name',
-                style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey800),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(
+                    'Msg $i — $name',
+                    style: pw.TextStyle(
+                        fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  ),
+                  pw.Text(
+                    _dateTimeFmt.format(dt),
+                    style: const pw.TextStyle(
+                        fontSize: 8.5, color: PdfColors.grey800),
+                  ),
+                ],
               ),
               pw.Text(
                 'UTC record: $iso',
-                style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
+                style: const pw.TextStyle(
+                    fontSize: 8, color: PdfColors.grey700),
               ),
               if (flag != null && flag.isNotEmpty)
                 pw.Text(
                   'Legal flag: $flag',
-                  style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey900),
+                  style: pw.TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColors.grey900,
+                  ),
                 ),
               pw.SizedBox(height: 4),
               pw.Text(
                 body.isEmpty ? '(empty body)' : body,
-                style: const pw.TextStyle(
-                  fontSize: 9.5,
-                  lineSpacing: 1.3,
-                  color: PdfColors.black,
-                ),
+                style: const pw.TextStyle(fontSize: 10, lineSpacing: 2),
               ),
             ],
           ),
@@ -625,29 +956,33 @@ class AttorneyExportCaseReportPdfService {
       return pw.Text(
         'No document library entries in the selected period.',
         style: pw.TextStyle(
-          fontSize: 10,
+          fontSize: 10.5,
           fontStyle: pw.FontStyle.italic,
           color: PdfColors.grey700,
         ),
       );
     }
+    var i = 0;
     return pw.Table(
       border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.4),
       columnWidths: {
-        0: const pw.FlexColumnWidth(2.2),
-        1: const pw.FlexColumnWidth(1.4),
-        2: const pw.FlexColumnWidth(1.6),
+        0: const pw.FlexColumnWidth(0.5),
+        1: const pw.FlexColumnWidth(2.2),
+        2: const pw.FlexColumnWidth(1.2),
+        3: const pw.FlexColumnWidth(1.6),
       },
       children: [
         pw.TableRow(
           decoration: const pw.BoxDecoration(color: PdfColors.grey300),
           children: [
+            _cell('No.', bold: true),
             _cell('Title / file', bold: true),
             _cell('Category', bold: true),
-            _cell('Uploaded', bold: true),
+            _cell('Uploaded (by)', bold: true),
           ],
         ),
         ...rows.map((d) {
+          i++;
           final m = d.data();
           final title = (m['title'] ?? m['fileName'] ?? 'Untitled').toString();
           final cat = (m['category'] ?? '—').toString();
@@ -661,6 +996,7 @@ class AttorneyExportCaseReportPdfService {
               : (uploaders[uid]?.fullName ?? uid);
           return pw.TableRow(
             children: [
+              _cell('$i'),
               _cell('$title\ndocument id: ${d.id}'),
               _cell(cat),
               _cell('$when\n$up'),
@@ -677,10 +1013,9 @@ class AttorneyExportCaseReportPdfService {
       child: pw.Text(
         text,
         style: pw.TextStyle(
-          fontSize: 9,
-          lineSpacing: 1.25,
+          fontSize: 9.5,
+          lineSpacing: 1.6,
           fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-          color: PdfColors.black,
         ),
       ),
     );

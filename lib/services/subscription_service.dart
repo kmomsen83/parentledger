@@ -58,11 +58,24 @@ class SubscriptionService extends ChangeNotifier {
   /// Same identifier as [RevenueCatService.proEntitlementId] — use for logs only.
   static String get entitlementId => RevenueCatService.proEntitlementId;
 
-  /// Register real-time updates from RevenueCat.
+  /// Register real-time updates from RevenueCat (after [RevenueCatService.configure]).
   void start() {
     if (_listener != null) return;
     _listener = _onCustomerInfoUpdate;
-    Purchases.addCustomerInfoUpdateListener(_listener!);
+    unawaited(_attachCustomerInfoListener());
+  }
+
+  Future<void> _attachCustomerInfoListener() async {
+    if (!await RevenueCatService.ensureConfigured()) {
+      if (kDebugMode) {
+        debugPrint(
+          '[SubscriptionService] listener not attached — RevenueCat not configured',
+        );
+      }
+      return;
+    }
+    if (_listener == null) return;
+    RevenueCatService.addCustomerInfoListener(_listener!);
     if (kDebugMode) {
       debugPrint('[SubscriptionService] CustomerInfo listener attached');
     }
@@ -70,6 +83,12 @@ class SubscriptionService extends ChangeNotifier {
 
   /// Network refresh with short backoff (poor connectivity / store latency).
   Future<void> refresh() async {
+    if (!await RevenueCatService.ensureConfigured()) {
+      if (kDebugMode) {
+        debugPrint('[SubscriptionService] refresh skipped — RevenueCat not configured');
+      }
+      return;
+    }
     Object? lastError;
     StackTrace? lastStack;
     for (var attempt = 0; attempt < 3; attempt++) {
@@ -195,6 +214,7 @@ class SubscriptionService extends ChangeNotifier {
   }
 
   static Future<Offerings?> getOfferings() async {
+    if (!await RevenueCatService.ensureConfigured()) return null;
     try {
       return await Purchases.getOfferings();
     } catch (e) {
@@ -215,7 +235,7 @@ class SubscriptionService extends ChangeNotifier {
 
   static Future<bool> purchase(Package package) async {
     try {
-      final info = await Purchases.purchasePackage(package);
+      final info = await RevenueCatService.purchasePackage(package);
       return info.entitlements.active.containsKey(entitlementId);
     } catch (_) {
       if (kDebugMode) debugPrint('Purchase failed');
@@ -225,7 +245,7 @@ class SubscriptionService extends ChangeNotifier {
 
   static Future<bool> restore() async {
     try {
-      final info = await Purchases.restorePurchases();
+      final info = await RevenueCatService.restorePurchases();
       return info.entitlements.active.containsKey(entitlementId);
     } catch (_) {
       if (kDebugMode) debugPrint('Restore failed');
@@ -242,7 +262,7 @@ class SubscriptionService extends ChangeNotifier {
   @override
   void dispose() {
     if (_listener != null) {
-      Purchases.removeCustomerInfoUpdateListener(_listener!);
+      RevenueCatService.removeCustomerInfoListener(_listener!);
       _listener = null;
     }
     super.dispose();

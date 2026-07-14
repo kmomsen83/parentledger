@@ -6,9 +6,11 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../app_router.dart';
 import '../../design/design.dart';
+import '../../providers/case_context.dart';
 import '../../services/case_messaging_service.dart';
 import '../../services/invite_link_service.dart';
 import '../../services/invite_service.dart';
@@ -108,6 +110,11 @@ class _AcceptInviteTokenScreenState extends State<AcceptInviteTokenScreen> {
         'acceptCaseInviteToken ok caseId=$caseId role=${result['role']} alreadyMember=$alreadyMember',
         name: 'InviteFlow',
       );
+      InviteLinkService.suppressFurtherAppLinkDeliveriesForPathToken(
+        widget.token,
+      );
+      widget.onFlowFinished?.call();
+      InviteLinkService.consume();
       if (caseId != null && caseId.isNotEmpty) {
         try {
           await CaseMessagingService.ensureCaseThreads(caseId);
@@ -131,8 +138,11 @@ class _AcceptInviteTokenScreenState extends State<AcceptInviteTokenScreen> {
           ),
         );
       }
-      widget.onFlowFinished?.call();
-      InviteLinkService.consume();
+      if (mounted) {
+        try {
+          await context.read<CaseContext>().refreshUserDocFromServer();
+        } catch (_) {}
+      }
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const AppRouter()),
@@ -174,6 +184,9 @@ class _AcceptInviteTokenScreenState extends State<AcceptInviteTokenScreen> {
     } finally {
       if (mounted) setState(() => _declining = false);
     }
+    InviteLinkService.suppressFurtherAppLinkDeliveriesForPathToken(
+      widget.token,
+    );
     widget.onFlowFinished?.call();
     InviteLinkService.consume();
     if (!mounted) return;

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
@@ -9,6 +10,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import '../app_router.dart';
 import '../design/design.dart';
 import 'entry_screen.dart';
+import '../services/invite_flow_telemetry.dart';
 import '../services/invite_service.dart';
 
 class AcceptInviteScreen extends StatefulWidget {
@@ -35,33 +37,66 @@ class _AcceptInviteScreenState extends State<AcceptInviteScreen> {
   }
 
   Future<void> loadInvite() async {
+    if (!mounted) return;
+    setState(() {
+      error = null;
+      loading = true;
+    });
+    InviteFlowTelemetry.event(
+      'invite_code_submit_started',
+      context: _telemetryContext(inviteId: widget.inviteId),
+    );
     try {
-      setState(() {
-        error = null;
-        loading = true;
-      });
       inviteData = await InviteService.validateInvite(widget.inviteId);
       if (!mounted) return;
-      setState(() {
-        loading = false;
-      });
+      final status = (inviteData?['status'] ?? 'pending').toString();
+      InviteFlowTelemetry.event(
+        'invite_lookup_success',
+        context: _telemetryContext(
+          inviteId: widget.inviteId,
+          inviteStatus: status,
+        ),
+      );
+      setState(() => loading = false);
       if (!_autoAcceptTried && FirebaseAuth.instance.currentUser != null) {
         _autoAcceptTried = true;
         unawaited(acceptInvite());
       }
-    } catch (e) {
-      final message = _inviteErrorMessage(e);
+    } catch (e, st) {
+      await InviteFlowTelemetry.failure(
+        'invite_lookup_failed',
+        error: e,
+        stack: st,
+        context: _telemetryContext(inviteId: widget.inviteId),
+      );
+      if (!mounted) return;
       setState(() {
-        error = message;
+        error = _inviteErrorMessage(e);
         loading = false;
       });
     }
+  }
+
+  Map<String, String?> _telemetryContext({
+    String? inviteId,
+    String? workspaceId,
+    String? inviteStatus,
+  }) {
+    final user = FirebaseAuth.instance.currentUser;
+    return {
+      'auth': user == null ? 'signed_out' : 'signed_in',
+      'uid': user?.uid,
+      'invite_id': inviteId ?? widget.inviteId,
+      'workspace_id': workspaceId,
+      'invite_status': inviteStatus,
+    };
   }
 
   Future<void> acceptInvite() async {
     final user = FirebaseAuth.instance.currentUser;
 
     if (user == null) {
+      if (!mounted) return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -71,6 +106,7 @@ class _AcceptInviteScreenState extends State<AcceptInviteScreen> {
       return;
     }
 
+    if (!mounted) return;
     setState(() => joining = true);
 
     try {
@@ -79,21 +115,33 @@ class _AcceptInviteScreenState extends State<AcceptInviteScreen> {
         'acceptInvite ok inviteId=${widget.inviteId}',
         name: 'InviteDeepLink',
       );
+      InviteFlowTelemetry.event(
+        'invite_join_success',
+        context: _telemetryContext(inviteId: widget.inviteId),
+      );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const AppRouter()),
         (_) => false,
       );
-    } catch (e) {
+    } catch (e, st) {
+      await InviteFlowTelemetry.failure(
+        'invite_join_failed',
+        error: e,
+        stack: st,
+        context: _telemetryContext(inviteId: widget.inviteId),
+      );
       final message = _inviteErrorMessage(e);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+        try {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(message)),
+          );
+        } catch (_) {}
       }
+    } finally {
+      if (mounted) setState(() => joining = false);
     }
-
-    if (mounted) setState(() => joining = false);
   }
 
   void _backToSignIn() {
@@ -120,8 +168,9 @@ class _AcceptInviteScreenState extends State<AcceptInviteScreen> {
                     )
                   : error != null
                       ? _ErrorView(
-                          message: error!,
+                          message: error ?? 'Invite code invalid or expired.',
                           onBack: _backToSignIn,
+                          onRetry: loadInvite,
                         )
                       : _InviteView(
                           inviteData: inviteData,
@@ -136,19 +185,31 @@ class _AcceptInviteScreenState extends State<AcceptInviteScreen> {
   }
 
   String _inviteErrorMessage(Object error) {
+    if (error is SocketException || error is TimeoutException) {
+      return 'Network problem. Check your connection and try again.';
+    }
     if (error is FirebaseFunctionsException) {
+      final serverMsg = error.message?.trim();
+      final hasMsg = serverMsg != null && serverMsg.isNotEmpty;
       switch (error.code) {
         case 'not-found':
-          return 'This invite code is invalid.';
+          return 'Invite code invalid or expired.';
         case 'failed-precondition':
-          return 'This invite is expired or already accepted.';
+          return hasMsg
+              ? serverMsg
+              : 'Invite code invalid or expired.';
         case 'permission-denied':
-          return 'This invite is assigned to a different account.';
+          return hasMsg
+              ? serverMsg
+              : 'This invite is assigned to a different account.';
         case 'unauthenticated':
           return 'Sign in first to accept this invite.';
+        case 'unavailable':
+        case 'deadline-exceeded':
+          return 'Service temporarily unavailable. Try again shortly.';
       }
     }
-    return 'We could not process this invite right now. Please try again.';
+    return 'Invite code invalid or expired.';
   }
 }
 
@@ -156,10 +217,12 @@ class _ErrorView extends StatelessWidget {
   const _ErrorView({
     required this.message,
     required this.onBack,
+    required this.onRetry,
   });
 
   final String message;
   final VoidCallback onBack;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -176,10 +239,20 @@ class _ErrorView extends StatelessWidget {
         ),
         const SizedBox(height: 28),
         FilledButton(
-          onPressed: onBack,
+          onPressed: onRetry,
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(50),
             backgroundColor: PLDesign.primary,
+          ),
+          child: const Text('Try again'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: onBack,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(50),
+            foregroundColor: Colors.white70,
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
           ),
           child: Text(context.tTone('backToSignIn')),
         ),

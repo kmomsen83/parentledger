@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -35,6 +36,18 @@ class _AccountTypeScreenState extends State<AccountTypeScreen> {
     try {
       final ref = FirebaseFirestore.instance.collection('users').doc(user.uid);
       if (choice == AccountType.parent) {
+        if (kIsWeb) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Co-parent accounts are set up in the ParentLedger mobile app.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
         await ref.set(<String, dynamic>{
           'role': UserRole.parent.name,
           'accountType': AccountType.parent.firestoreValue,
@@ -44,7 +57,7 @@ class _AccountTypeScreenState extends State<AccountTypeScreen> {
         await ref.set(<String, dynamic>{
           'role': UserRole.attorney.name,
           'accountType': AccountType.attorney.firestoreValue,
-          'onboardingStep': OnboardingSteps.attorneyProfile,
+          'onboardingStep': OnboardingSteps.termsPending,
         }, SetOptions(merge: true));
       }
       if (!mounted) return;
@@ -106,10 +119,12 @@ class _AccountTypeScreenState extends State<AccountTypeScreen> {
                       _RoleCard(
                         icon: Icons.family_restroom_rounded,
                         title: 'Parent / Co-Parent',
-                        description:
-                            'Manage schedules, expenses, communication, and court-ready records with your co-parent.',
+                        description: kIsWeb
+                            ? 'Download the ParentLedger app on your phone to create your co-parent account.'
+                            : 'Manage schedules, expenses, communication, and court-ready records with your co-parent.',
                         selected: _selected == AccountType.parent,
                         accent: const Color(0xff6ec8ff),
+                        enabled: !kIsWeb,
                         onTap: () => _select(AccountType.parent),
                       )
                           .animate()
@@ -178,6 +193,7 @@ class _RoleCard extends StatelessWidget {
     required this.selected,
     required this.accent,
     required this.onTap,
+    this.enabled = true,
   });
 
   final IconData icon;
@@ -186,13 +202,17 @@ class _RoleCard extends StatelessWidget {
   final bool selected;
   final Color accent;
   final VoidCallback onTap;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
+    final opacity = enabled ? 1.0 : 0.45;
+    return Opacity(
+      opacity: opacity,
+      child: Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
+        onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(22),
         splashColor: accent.withValues(alpha: 0.2),
         highlightColor: accent.withValues(alpha: 0.08),
@@ -270,6 +290,7 @@ class _RoleCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }

@@ -3611,19 +3611,19 @@ abstract class AppLocalizations {
   /// No description provided for @plansUnavailable_neutral.
   ///
   /// In en, this message translates to:
-  /// **'Plans unavailable'**
+  /// **'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.'**
   String get plansUnavailable_neutral;
 
   /// No description provided for @plansUnavailable_professional.
   ///
   /// In en, this message translates to:
-  /// **'Plans unavailable'**
+  /// **'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.'**
   String get plansUnavailable_professional;
 
   /// No description provided for @plansUnavailable_legal.
   ///
   /// In en, this message translates to:
-  /// **'Plans unavailable'**
+  /// **'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.'**
   String get plansUnavailable_legal;
 
   /// No description provided for @weCouldntLoadPlansFrom_neutral.
@@ -4349,19 +4349,19 @@ abstract class AppLocalizations {
   /// No description provided for @sendInvite_neutral.
   ///
   /// In en, this message translates to:
-  /// **'Send invite'**
+  /// **'Send Invite'**
   String get sendInvite_neutral;
 
   /// No description provided for @sendInvite_professional.
   ///
   /// In en, this message translates to:
-  /// **'Send invite'**
+  /// **'Send Invite'**
   String get sendInvite_professional;
 
   /// No description provided for @sendInvite_legal.
   ///
   /// In en, this message translates to:
-  /// **'Send invite'**
+  /// **'Send Invite'**
   String get sendInvite_legal;
 
   /// No description provided for @startupFailureBody_neutral.
@@ -6887,20 +6887,110 @@ abstract class AppLocalizations {
   /// No description provided for @uploadFailed_neutral.
   ///
   /// In en, this message translates to:
-  /// **'Upload Failed'**
+  /// **'Couldn’t use that photo. Please try another image.'**
   String get uploadFailed_neutral;
 
   /// No description provided for @uploadFailed_professional.
   ///
   /// In en, this message translates to:
-  /// **'Upload Failed'**
+  /// **'Couldn’t use that photo. Please try another image.'**
   String get uploadFailed_professional;
 
   /// No description provided for @uploadFailed_legal.
   ///
   /// In en, this message translates to:
-  /// **'Upload Failed'**
+  /// **'Couldn’t use that photo. Please try another image.'**
   String get uploadFailed_legal;
+
+  /// No description provided for @photoUploadFailed_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo upload failed. Please try again.'**
+  String get photoUploadFailed_neutral;
+
+  /// No description provided for @photoUploadFailed_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo upload failed. Please try again.'**
+  String get photoUploadFailed_professional;
+
+  /// No description provided for @photoUploadFailed_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo upload failed. Please try again.'**
+  String get photoUploadFailed_legal;
+
+  /// No description provided for @photoUploadTimeout_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload is taking too long. Check your connection and try again.'**
+  String get photoUploadTimeout_neutral;
+
+  /// No description provided for @photoUploadTimeout_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload is taking too long. Check your connection and try again.'**
+  String get photoUploadTimeout_professional;
+
+  /// No description provided for @photoUploadTimeout_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload is taking too long. Check your connection and try again.'**
+  String get photoUploadTimeout_legal;
+
+  /// No description provided for @billingPlansHeadline_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscriptions unavailable'**
+  String get billingPlansHeadline_neutral;
+
+  /// No description provided for @billingPlansHeadline_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscriptions unavailable'**
+  String get billingPlansHeadline_professional;
+
+  /// No description provided for @billingPlansHeadline_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscriptions unavailable'**
+  String get billingPlansHeadline_legal;
+
+  /// No description provided for @billingStoreUnavailableBody_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.'**
+  String get billingStoreUnavailableBody_neutral;
+
+  /// No description provided for @billingStoreUnavailableBody_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.'**
+  String get billingStoreUnavailableBody_professional;
+
+  /// No description provided for @billingStoreUnavailableBody_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t connect to the App Store right now. You can continue and try subscriptions again later.'**
+  String get billingStoreUnavailableBody_legal;
+
+  /// No description provided for @billingOfferingsOfflineCaption_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your internet connection and try again.'**
+  String get billingOfferingsOfflineCaption_neutral;
+
+  /// No description provided for @billingOfferingsOfflineCaption_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your internet connection and try again.'**
+  String get billingOfferingsOfflineCaption_professional;
+
+  /// No description provided for @billingOfferingsOfflineCaption_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your internet connection and try again.'**
+  String get billingOfferingsOfflineCaption_legal;
 
   /// No description provided for @couldNotOpenSubscriptionSettings_neutral.
   ///
@@ -8125,6 +8215,186 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Court-oriented phrasing'**
   String get uxToneLegalOption_legal;
+
+  /// No description provided for @deleteAccountTileTitle_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account'**
+  String get deleteAccountTileTitle_neutral;
+
+  /// No description provided for @deleteAccountTileTitle_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account'**
+  String get deleteAccountTileTitle_professional;
+
+  /// No description provided for @deleteAccountTileTitle_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account'**
+  String get deleteAccountTileTitle_legal;
+
+  /// No description provided for @deleteAccountTileSubtitle_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently remove your profile and sign-in'**
+  String get deleteAccountTileSubtitle_neutral;
+
+  /// No description provided for @deleteAccountTileSubtitle_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently remove your workspace access and profile'**
+  String get deleteAccountTileSubtitle_professional;
+
+  /// No description provided for @deleteAccountTileSubtitle_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently remove account credentials and profile record'**
+  String get deleteAccountTileSubtitle_legal;
+
+  /// No description provided for @deleteAccountWarnTitle_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete your account?'**
+  String get deleteAccountWarnTitle_neutral;
+
+  /// No description provided for @deleteAccountWarnTitle_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete your account?'**
+  String get deleteAccountWarnTitle_professional;
+
+  /// No description provided for @deleteAccountWarnTitle_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account?'**
+  String get deleteAccountWarnTitle_legal;
+
+  /// No description provided for @deleteAccountWarnBody_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'If you delete your account, you will lose access to ParentLedger. Your sign-in will be removed, your profile and linked account data we store for you will be deleted, and this cannot be undone. Shared case records may remain for other participants where the product keeps a shared file.'**
+  String get deleteAccountWarnBody_neutral;
+
+  /// No description provided for @deleteAccountWarnBody_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting your account removes your sign-in and the profile and account data we maintain for you. You will lose access to this workspace. This action cannot be undone. Records retained for other participants on a shared matter may still exist where applicable.'**
+  String get deleteAccountWarnBody_professional;
+
+  /// No description provided for @deleteAccountWarnBody_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Account deletion removes your authentication credential and the user profile and account-linked data maintained under your user identifier. Access to this application terminates. The operation is irreversible. Matter records retained for other authorized participants may remain where the product preserves a shared record.'**
+  String get deleteAccountWarnBody_legal;
+
+  /// No description provided for @deleteAccountContinueButton_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get deleteAccountContinueButton_neutral;
+
+  /// No description provided for @deleteAccountContinueButton_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get deleteAccountContinueButton_professional;
+
+  /// No description provided for @deleteAccountContinueButton_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Proceed'**
+  String get deleteAccountContinueButton_legal;
+
+  /// No description provided for @deleteAccountFinalTitle_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Final confirmation'**
+  String get deleteAccountFinalTitle_neutral;
+
+  /// No description provided for @deleteAccountFinalTitle_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Final confirmation'**
+  String get deleteAccountFinalTitle_professional;
+
+  /// No description provided for @deleteAccountFinalTitle_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Final confirmation'**
+  String get deleteAccountFinalTitle_legal;
+
+  /// No description provided for @deleteAccountFinalBody_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Delete account only if you are sure. You will be signed out immediately after your account is removed.'**
+  String get deleteAccountFinalBody_neutral;
+
+  /// No description provided for @deleteAccountFinalBody_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Delete account only if you intend to remove your account. You will be signed out as soon as deletion completes.'**
+  String get deleteAccountFinalBody_professional;
+
+  /// No description provided for @deleteAccountFinalBody_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm only if you intend to delete this account. You will be signed out upon completion.'**
+  String get deleteAccountFinalBody_legal;
+
+  /// No description provided for @deleteAccountFinalButton_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account'**
+  String get deleteAccountFinalButton_neutral;
+
+  /// No description provided for @deleteAccountFinalButton_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account'**
+  String get deleteAccountFinalButton_professional;
+
+  /// No description provided for @deleteAccountFinalButton_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account'**
+  String get deleteAccountFinalButton_legal;
+
+  /// No description provided for @deleteAccountFailed_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete account. Try again or contact support.'**
+  String get deleteAccountFailed_neutral;
+
+  /// No description provided for @deleteAccountFailed_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Account deletion failed. Check your connection or contact support.'**
+  String get deleteAccountFailed_professional;
+
+  /// No description provided for @deleteAccountFailed_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Account deletion could not be completed. Retry or contact support.'**
+  String get deleteAccountFailed_legal;
+
+  /// No description provided for @deleteAccountInProgress_neutral.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting your account…'**
+  String get deleteAccountInProgress_neutral;
+
+  /// No description provided for @deleteAccountInProgress_professional.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting your account…'**
+  String get deleteAccountInProgress_professional;
+
+  /// No description provided for @deleteAccountInProgress_legal.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting your account…'**
+  String get deleteAccountInProgress_legal;
 }
 
 class _AppLocalizationsDelegate

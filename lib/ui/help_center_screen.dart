@@ -4,13 +4,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../design/design.dart';
 import 'ai_assistant_screen.dart';
+import 'privacy_and_security_screen.dart';
 
 /// Entry point for help, FAQs, and future support channels.
 class HelpCenterScreen extends StatelessWidget {
   const HelpCenterScreen({super.key});
 
   static Uri _supportMail() => Uri.parse(
-        'mailto:support@parentledgerinfo.com?subject=${Uri.encodeComponent('ParentLedger support')}',
+        'mailto:support@parentledger.org?subject=${Uri.encodeComponent('ParentLedger support')}',
       );
 
   @override
@@ -56,6 +57,20 @@ class HelpCenterScreen extends StatelessWidget {
               if (!context.mounted || ok) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(context.tTone('couldNotOpenEmailApp'))),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          _tile(
+            context,
+            icon: Icons.privacy_tip_outlined,
+            title: 'Privacy & security',
+            subtitle: 'Data practices, full legal text, and account deletion',
+            onTap: () {
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PrivacyAndSecurityScreen(),
+                ),
               );
             },
           ),

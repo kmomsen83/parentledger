@@ -4,11 +4,19 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+    <!-- NOTE: We intentionally do NOT declare READ_MEDIA_IMAGES, READ_MEDIA_VIDEO,
+         READ_EXTERNAL_STORAGE, or WRITE_EXTERNAL_STORAGE. Image and document
+         picking is performed via the Android system Photo Picker (Android 13+)
+         and Storage Access Framework (older Android versions), which do not
+         require any broad media/storage runtime permissions. Re-adding them
+         will cause Google Play to reject the release for over-broad photo /
+         video access. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Android 13+ runtime notification permission. Without this, every
+         firebase_messaging.requestPermission() call is a silent no-op. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- speech_to_text plugin: microphone capture for dictation. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application
         android:label="parentledger"
         android:name="${applicationName}"
@@ -92,6 +100,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="sms" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

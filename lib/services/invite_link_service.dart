@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:app_links/app_links.dart';
@@ -19,6 +20,13 @@ class InviteLinkService {
   static const String _pendingInviteKey = 'pending_invite_id';
   static const String _pendingInviteTokenKey = 'pending_invite_token';
   static const String _pendingInviteCodeKey = 'pending_invite_code';
+  static const String _prefsSuppressedPathTokensKey =
+      'invite_suppressed_path_tokens_v1';
+  static const int _maxSuppressedPathTokens = 64;
+
+  /// Path invite tokens that must not be re-queued from [uriLinkStream] replays
+  /// (same Universal Link often fires again after navigation / resume).
+  static final Set<String> _suppressedPathInviteTokens = <String>{};
 
   static final ValueNotifier<String?> pendingInviteId =
       ValueNotifier<String?>(null);
@@ -81,16 +89,24 @@ class InviteLinkService {
     if (_started) return;
     _started = true;
 
+    await _loadSuppressedPathTokensFromPrefs();
+
     Uri? norm;
+    if (kIsWeb) {
+      norm = _unwrapFirebaseDynamicLink(Uri.base);
+      _log('web Uri.base invite bootstrap=$norm');
+    }
     try {
       final raw = await _appLinks.getInitialLink();
-      norm = _unwrapFirebaseDynamicLink(raw);
+      final fromAppLinks = _unwrapFirebaseDynamicLink(raw);
+      if (fromAppLinks != null) {
+        norm = fromAppLinks;
+      }
       if (raw != null) {
         _log('initial link raw=$raw normalized=${norm ?? raw}');
       }
     } catch (e, st) {
       _log('getInitialLink failed', error: e, stackTrace: st);
-      norm = null;
     }
 
     final initialToken = _extractInviteToken(norm);
@@ -101,9 +117,14 @@ class InviteLinkService {
         : null;
 
     if (initialToken != null) {
-      _log('queued token invite (priority over code/id)');
-      pendingInviteToken.value = initialToken;
-      await _persistPendingInviteToken(initialToken);
+      if (_suppressedPathInviteTokens.contains(initialToken)) {
+        _log('initial link token suppressed (already handled): $initialToken');
+        await _clearPersistedPendingInviteToken();
+      } else {
+        _log('queued token invite (priority over code/id)');
+        pendingInviteToken.value = initialToken;
+        await _persistPendingInviteToken(initialToken);
+      }
     } else if (initialCode != null) {
       _log('queued short invite code (no path token)');
       pendingInviteCode.value = initialCode;
@@ -117,7 +138,12 @@ class InviteLinkService {
       final persistedToken = await _readPersistedPendingInviteToken();
       final persisted = await _readPersistedPendingInvite();
       if (persistedToken != null) {
-        pendingInviteToken.value = persistedToken;
+        if (_suppressedPathInviteTokens.contains(persistedToken)) {
+          _log('persisted token suppressed (already handled): $persistedToken');
+          await _clearPersistedPendingInviteToken();
+        } else {
+          pendingInviteToken.value = persistedToken;
+        }
       } else if (persistedCode != null) {
         pendingInviteCode.value = persistedCode;
       } else if (persisted != null) {
@@ -130,6 +156,10 @@ class InviteLinkService {
       _log('uriLinkStream uri=$uri normalized=$normalized');
       final inviteToken = _extractInviteToken(normalized);
       if (inviteToken != null) {
+        if (_suppressedPathInviteTokens.contains(inviteToken)) {
+          _log('stream: ignoring suppressed token=$inviteToken');
+          return;
+        }
         _log('stream: token=$inviteToken');
         pendingInviteToken.value = inviteToken;
         unawaited(_persistPendingInviteToken(inviteToken));
@@ -212,6 +242,8 @@ class InviteLinkService {
     switch (host.toLowerCase()) {
       case 'parentledger.org':
       case 'www.parentledger.org':
+      case 'parentledger-prod.web.app':
+      case 'parentledger-prod.firebaseapp.com':
         return true;
       default:
         return false;
@@ -269,6 +301,49 @@ class InviteLinkService {
       return normalized;
     }
     return null;
+  }
+
+  /// After accept/decline, call so Universal Link / stream replays do not push
+  /// the same path token back into [pendingInviteToken] (post-accept redirect loop).
+  static void suppressFurtherAppLinkDeliveriesForPathToken(String token) {
+    final t = token.trim();
+    if (t.isEmpty) return;
+    _suppressedPathInviteTokens.add(t);
+    while (_suppressedPathInviteTokens.length > _maxSuppressedPathTokens) {
+      final first = _suppressedPathInviteTokens.first;
+      _suppressedPathInviteTokens.remove(first);
+    }
+    unawaited(_persistSuppressedPathTokens());
+    _log('path token suppressed for stream replays prefix=${t.length >= 8 ? t.substring(0, 8) : t}');
+  }
+
+  static Future<void> _loadSuppressedPathTokensFromPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsSuppressedPathTokensKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      for (final e in decoded) {
+        final s = e.toString().trim();
+        if (s.isNotEmpty) _suppressedPathInviteTokens.add(s);
+      }
+    } catch (e, st) {
+      _log('load suppressed tokens failed', error: e, stackTrace: st);
+    }
+  }
+
+  static Future<void> _persistSuppressedPathTokens() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = _suppressedPathInviteTokens.toList();
+      final trimmed = list.length <= _maxSuppressedPathTokens
+          ? list
+          : list.sublist(list.length - _maxSuppressedPathTokens);
+      await prefs.setString(_prefsSuppressedPathTokensKey, jsonEncode(trimmed));
+    } catch (e, st) {
+      _log('persist suppressed tokens failed', error: e, stackTrace: st);
+    }
   }
 
   static void consume() {

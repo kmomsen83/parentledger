@@ -192,7 +192,7 @@ class _PremiumUpgradeSheetBodyState extends State<_PremiumUpgradeSheetBody> {
     final snackMessenger = ScaffoldMessenger.of(widget.navigatorContext);
     setState(() => _busy = true);
     try {
-      await Purchases.restorePurchases();
+      await RevenueCatService.restorePurchases();
       final active = await RevenueCatService.hasProEntitlement();
 
       if (active) {
@@ -200,7 +200,7 @@ class _PremiumUpgradeSheetBodyState extends State<_PremiumUpgradeSheetBody> {
 
         final user = FirebaseAuth.instance.currentUser;
         if (user != null) {
-          final infoAfter = await Purchases.getCustomerInfo();
+          final infoAfter = await RevenueCatService.customerInfo();
           await SubscriptionUserFirestoreSync.applyProEntitlement(
             info: infoAfter,
             planKey: 'restore',

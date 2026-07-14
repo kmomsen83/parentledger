@@ -75,12 +75,31 @@ android {
             val releaseCfg = signingConfigs.getByName("release")
             val releaseStoreOk =
                 releaseCfg.storeFile != null && releaseCfg.storeFile!!.exists()
-            signingConfig =
-                if (keystorePropertiesFile.exists() && releaseStoreOk) {
-                    releaseCfg
-                } else {
-                    signingConfigs.getByName("debug")
-                }
+            // Allow a debug-keyed release build only when explicitly opted in
+            // via `-PallowDebugSignedRelease=true` (local sanity checks). The
+            // Play Store rejects debug-signed AABs, so we hard-fail otherwise.
+            val allowDebugSignedRelease =
+                (project.findProperty("allowDebugSignedRelease") as String?)
+                    ?.toBoolean() ?: false
+            if (keystorePropertiesFile.exists() && releaseStoreOk) {
+                signingConfig = releaseCfg
+            } else if (allowDebugSignedRelease) {
+                logger.warn(
+                    "[parentledger] Release build signed with DEBUG keystore — " +
+                        "do NOT upload this AAB to Google Play.",
+                )
+                signingConfig = signingConfigs.getByName("debug")
+            } else {
+                throw GradleException(
+                    "Release signing config is missing. Provide " +
+                        "android/key.properties and the referenced .jks file " +
+                        "before assembling release. To produce an unshippable " +
+                        "debug-signed local build, pass " +
+                        "-PallowDebugSignedRelease=true.",
+                )
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

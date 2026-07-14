@@ -15,6 +15,7 @@ import '../util/subscription_gate.dart';
 import '../services/case_messaging_service.dart';
 import '../services/counsel_access_policy.dart';
 import '../services/message_service.dart';
+import '../services/messaging_flow_telemetry.dart';
 import '../services/ai_service.dart';
 import 'widgets/ai_loading_skeleton.dart';
 import '../services/court_pdf_service.dart';
@@ -69,7 +70,15 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _conversationDocStream;
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _messagesStream;
 
-  String get uid => FirebaseAuth.instance.currentUser!.uid;
+  String? get _uid => FirebaseAuth.instance.currentUser?.uid;
+
+  String _requireUid() {
+    final id = _uid;
+    if (id == null || id.isEmpty) {
+      throw StateError('Sign in to send messages.');
+    }
+    return id;
+  }
 
   bool showWarning = false;
   bool sending = false;
@@ -164,8 +173,9 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
   }
 
   bool _peerTypingFresh(Map<String, dynamic>? d) {
+    final me = _uid;
     final tu = d?['typingUserId']?.toString() ?? '';
-    if (tu.isEmpty || tu == uid) return false;
+    if (tu.isEmpty || me == null || tu == me) return false;
     final raw = d?['typingUpdatedAt'];
     if (raw is! Timestamp) return false;
     return DateTime.now().difference(raw.toDate()) < const Duration(seconds: 8);
@@ -189,9 +199,43 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
     });
   }
 
+  void _showSendError(Object e, StackTrace? st) {
+    final uid = _uid ?? 'signed_out';
+    unawaited(
+      MessagingFlowTelemetry.sendFailure(
+        error: e,
+        stack: st,
+        uid: uid,
+        caseId: widget.caseId,
+        conversationId: widget.conversationId,
+        phase: 'ui_send',
+      ),
+    );
+    if (!mounted) return;
+    final message = e is Exception
+        ? e.toString().replaceFirst('Exception: ', '')
+        : context.tTone('couldNotSendMessageTry');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: SnackBarAction(
+          label: context.tTone('retry'),
+          onPressed: () => unawaited(send()),
+        ),
+      ),
+    );
+  }
+
   Future<void> send() async {
     final text = controller.text.trim();
     if (text.isEmpty || sending || _toneClassifying) return;
+
+    try {
+      _requireUid();
+    } catch (e, st) {
+      _showSendError(e, st);
+      return;
+    }
 
     if (_pendingTone == null) {
       setState(() => _toneClassifying = true);
@@ -236,15 +280,13 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
       _pendingTone = null;
       showWarning = false;
       _scrollToLatest();
-    } catch (_) {
+    } catch (e, st) {
       if (kDebugMode) {
-        debugPrint('Send message failed');
+        debugPrint('Send message failed: $e');
       }
       if (!mounted) return;
       _pendingTone = null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tTone('couldNotSendMessageTry'))),
-      );
+      _showSendError(e, st);
     }
     if (!mounted) return;
     setState(() => sending = false);
@@ -272,12 +314,10 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
       controller.clear();
       _pendingTone = null;
       _scrollToLatest();
-    } catch (_) {
+    } catch (e, st) {
       if (!mounted) return;
       _pendingTone = null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tTone('couldNotSendMessageTry'))),
-      );
+      _showSendError(e, st);
     }
     if (!mounted) return;
     setState(() => sending = false);
@@ -857,7 +897,7 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
 
   Widget _bubble(QueryDocumentSnapshot doc, {required bool readOnly}) {
     final m = doc.data() as Map<String, dynamic>;
-    final mine = m['senderId'] == uid;
+    final mine = m['senderId'] == _uid;
     final risk = _hasRisk(m);
     final legalFlag = m['legalFlag']?.toString();
     final ts = _createdAt(m);
@@ -1260,19 +1300,22 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                       : docs;
 
                   if (!_markedReadOnce && docs.isNotEmpty && !isAttorney) {
-                    _markedReadOnce = true;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      CaseMessagingService.markInboundRead(
-                        caseId: widget.caseId,
-                        conversationId: widget.conversationId,
-                        readerUid: uid,
-                      );
-                    });
+                    final readerUid = _uid;
+                    if (readerUid != null) {
+                      _markedReadOnce = true;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        CaseMessagingService.markInboundRead(
+                          caseId: widget.caseId,
+                          conversationId: widget.conversationId,
+                          readerUid: readerUid,
+                        );
+                      });
+                    }
                   }
 
                   final counts = _summaryFromDocs(displayDocs);
                   final summaryLines = _summaryLines(counts);
-                  final hasOtherUser = hasCoParent(participants, uid);
+                  final hasOtherUser = hasCoParent(participants, _uid ?? '');
 
                   return Expanded(
                     child: Column(
@@ -1501,11 +1544,15 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                               minLines: 1,
                               maxLines: 5,
                               keyboardType: TextInputType.multiline,
+                              textInputAction: TextInputAction.send,
                               textCapitalization: TextCapitalization.sentences,
                               autocorrect: true,
                               enableSuggestions: true,
                               spellCheckConfiguration:
                                   const SpellCheckConfiguration(),
+                              onSubmitted: (sending || _toneClassifying)
+                                  ? null
+                                  : (_) => send(),
                               style: const TextStyle(color: PLDesign.textPrimary),
                               decoration: InputDecoration(
                                 hintText:

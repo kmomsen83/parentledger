@@ -13,6 +13,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 import { requireAuthUid } from "./callable_auth";
+import { performFullAccountDeletion } from "./account_deletion";
 import {
   assertCaseMember,
   commitCaseLedgerEvent,
@@ -35,6 +36,37 @@ export {
   applyCounselSubscriptionDefaults,
   markParentContinueFree,
 } from "./billing_callables";
+export {
+  adminPing,
+  adminSearchUsers,
+  adminListRecentUsers,
+  adminGetDashboardStats,
+  adminGetUser,
+  adminGrantLifetime,
+  adminGrantFreeMonth,
+  adminGrantAttorneyPro,
+  adminRevokePremium,
+  adminRecordRefund,
+  adminSetAccountDisabled,
+  adminSetAdminClaim,
+  adminSetPremiumExpiry,
+  adminDeleteUser,
+  adminListRefunds,
+  adminUpdateUserProfile,
+  adminConnectCoParents,
+  adminDisconnectCoParents,
+  adminListAuditLog,
+} from "./admin_callables";
+export {
+  adminInviteAdmin,
+  adminListAdminTeam,
+  adminRevokeAdminInvite,
+  adminGetAdminInvite,
+  adminAcceptAdminInvite,
+} from "./admin_invites";
+export { adminSendSms } from "./admin_messaging";
+export { registerAttorneyAccount } from "./attorney_accounts";
+import { COUNSEL_FLAGS as COUNSEL_ENTITLEMENT_FLAGS } from "./attorney_accounts";
 
 setGlobalOptions({ region: "us-central1", maxInstances: 10 });
 
@@ -184,6 +216,29 @@ async function resolveCoparentOrCaseInviteByToken(
     ref: legacy.ref,
     data: legacy.data,
   };
+}
+
+function assertCoparentInvitePhoneMatchesIfBound(
+  invite: Record<string, unknown>,
+  authPhone: string
+): void {
+  const intended = normalizePhone(invite["intendedRecipientPhone"]);
+  if (!intended || intended.length < 8) {
+    return;
+  }
+  const normalizedAuth = normalizePhone(authPhone);
+  if (!normalizedAuth) {
+    throw new HttpsError(
+      "failed-precondition",
+      "This invite was sent to a specific phone number. Sign in with phone verification using that number, then open the invite again."
+    );
+  }
+  if (normalizedAuth !== intended) {
+    throw new HttpsError(
+      "permission-denied",
+      "The phone number on this account does not match this invite."
+    );
+  }
 }
 
 async function summarizeCaseChildrenForInvite(caseId: string): Promise<Array<{ name: string }>> {
@@ -432,8 +487,18 @@ export const acceptInvite = onCall(async (request) => {
             : (userData?.["accessLevel"] as string | undefined) ?? "free",
         subscriptionTier:
           role === "attorney" || role === "third_party"
-            ? "free"
+            ? "attorney_pro"
             : ((userData?.["subscriptionTier"] as string | undefined) ?? "free"),
+        ...(role === "attorney" || role === "third_party"
+          ? {
+              accountType: "attorney",
+              subscriptionStatus: "active",
+              entitlementFlags: COUNSEL_ENTITLEMENT_FLAGS,
+            }
+          : {}),
+        ...(role !== "attorney" && role !== "third_party"
+          ? { joinedViaCoparentInvite: true }
+          : { joinedViaCoparentInvite: FieldValue.delete() }),
       },
       { merge: true }
     );
@@ -444,6 +509,7 @@ export const acceptInvite = onCall(async (request) => {
 
     tx.update(caseRef, {
       [MEMBER_IDS]: FieldValue.arrayUnion(uid),
+      participants: FieldValue.arrayUnion(uid),
     });
 
     tx.set(memberRef, {
@@ -549,6 +615,13 @@ export const acceptInvite = onCall(async (request) => {
   return { ok: true };
 });
 
+function normalizeChildNameForDedupe(name: unknown): string {
+  return String(name ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
 async function mergeChildrenIfNeeded(userId: string): Promise<void> {
   const userRef = db.collection("users").doc(userId);
   const userSnap = await userRef.get();
@@ -556,6 +629,22 @@ async function mergeChildrenIfNeeded(userId: string): Promise<void> {
   const mergeFrom = data?.["mergeFromCaseId"] as string | undefined;
   const newCaseId = data?.["caseId"] as string | undefined;
   if (!mergeFrom || !newCaseId) {
+    return;
+  }
+
+  const targetAny = await db
+    .collection("cases")
+    .doc(newCaseId)
+    .collection("children")
+    .limit(1)
+    .get();
+
+  if (!targetAny.empty) {
+    // Shared family already has children — attach the account only; never clone
+    // solo-case children into the shared workspace (prevents duplicate records).
+    await userRef.update({
+      mergeFromCaseId: FieldValue.delete(),
+    });
     return;
   }
 
@@ -574,13 +663,26 @@ async function mergeChildrenIfNeeded(userId: string): Promise<void> {
 
   let batch = db.batch();
   let n = 0;
+  const usedNames = new Set<string>();
   for (const doc of oldChildren.docs) {
+    const nm = normalizeChildNameForDedupe(doc.data()?.["name"]);
+    if (nm.length > 0) {
+      if (usedNames.has(nm)) {
+        continue;
+      }
+      usedNames.add(nm);
+    }
     const newRef = db
       .collection("cases")
       .doc(newCaseId)
       .collection("children")
       .doc();
-    batch.set(newRef, doc.data());
+    const payload = { ...(doc.data() ?? {}) };
+    delete (payload as Record<string, unknown>)["photoUrl"];
+    delete (payload as Record<string, unknown>)["childPhotoUrl"];
+    delete (payload as Record<string, unknown>)["childPhotoUrls"];
+    delete (payload as Record<string, unknown>)["uploadedByUid"];
+    batch.set(newRef, payload);
     n++;
     if (n >= 400) {
       await batch.commit();
@@ -610,7 +712,8 @@ export const completeSignup = onCall(async (request) => {
   }
   const userRef = db.collection("users").doc(uid);
   const priorSnap = await userRef.get();
-  const priorRole = String((priorSnap.data() as Record<string, unknown> | undefined)?.["role"] ?? "")
+  const prior = priorSnap.data() as Record<string, unknown> | undefined;
+  const priorRole = String(prior?.["role"] ?? "")
     .trim()
     .toLowerCase();
   if (priorRole === "attorney") {
@@ -619,12 +722,31 @@ export const completeSignup = onCall(async (request) => {
       "Attorney accounts use the counsel onboarding flow, not parent case setup."
     );
   }
+
+  const existingCaseId = String(prior?.["caseId"] ?? "").trim();
+  const phone = request.auth?.token?.phone_number as string | undefined;
+
+  if (existingCaseId) {
+    await userRef.set(
+      {
+        firstName,
+        lastName,
+        email: email || null,
+        phone: phone ?? null,
+        role: "parent",
+        parentType,
+        onboardingStep: "terms_pending",
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    return { caseId: existingCaseId, attachedToExistingCase: true };
+  }
+
   const caseRef = db.collection("cases").doc();
   const caseId = caseRef.id;
   const memberRef = caseRef.collection("members").doc(uid);
   const caseMemberRef = db.collection("caseMembers").doc(`${caseId}_${uid}`);
-
-  const phone = request.auth?.token?.phone_number as string | undefined;
 
   const batch = db.batch();
   batch.set(
@@ -639,7 +761,7 @@ export const completeSignup = onCall(async (request) => {
       accessLevel: "free",
       subscriptionTier: "free",
       caseId,
-      onboardingStep: "profile_complete",
+      onboardingStep: "terms_pending",
       isPremium: false,
       createdAt: FieldValue.serverTimestamp(),
     },
@@ -1150,6 +1272,9 @@ export const validateCaseInvite = onCall(async (request) => {
     const expiresAt = d["expiresAt"] as admin.firestore.Timestamp | undefined;
     const senderUid = String(d["senderUid"] ?? "");
 
+    if (status === "revoked") {
+      throw new HttpsError("failed-precondition", "Invite was revoked by the sender.");
+    }
     if (status !== "pending") {
       throw new HttpsError("failed-precondition", "Invite already used.");
     }
@@ -1167,6 +1292,9 @@ export const validateCaseInvite = onCall(async (request) => {
       );
       throw new HttpsError("failed-precondition", "Invite expired.");
     }
+
+    const authPhone = String(request.auth?.token?.phone_number ?? "");
+    assertCoparentInvitePhoneMatchesIfBound(d, authPhone);
 
     let fromDisplayName = "";
     let fromPhotoUrl = "";
@@ -1259,6 +1387,7 @@ async function transactionAcceptLegacyCaseInviteToken(
       throw new HttpsError("failed-precondition", "Invite is missing caseId.");
     }
     const role = String(invite["role"] ?? "coparent");
+    const isCounsel = role === "attorney" || role === "third_party";
     const status = String(invite["status"] ?? "pending");
     const uses = Number(invite["uses"] ?? 0);
     const maxUses = Number(invite["maxUses"] ?? 1);
@@ -1303,7 +1432,7 @@ async function transactionAcceptLegacyCaseInviteToken(
       caseRef.collection("members").doc(uid),
       {
         userId: uid,
-        role: role === "attorney" ? "attorney" : "parent",
+        role: isCounsel ? "attorney" : "parent",
         joinedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -1312,8 +1441,11 @@ async function transactionAcceptLegacyCaseInviteToken(
       caseRef.collection("caseMembers").doc(uid),
       {
         userId: uid,
-        role: role,
+        role: isCounsel ? "attorney" : "parent",
         joinedAt: FieldValue.serverTimestamp(),
+        permissions: isCounsel
+          ? { read: true, comment: true, export: true, write: false }
+          : { read: true, comment: true, export: true, write: true },
       },
       { merge: true }
     );
@@ -1322,7 +1454,10 @@ async function transactionAcceptLegacyCaseInviteToken(
       {
         caseId,
         userId: uid,
-        role: role === "attorney" ? "attorney" : "parent",
+        role: isCounsel ? "attorney" : "parent",
+        permissions: isCounsel
+          ? { read: true, comment: true, export: true, write: false }
+          : { read: true, comment: true, export: true, write: true },
         linkedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -1331,10 +1466,15 @@ async function transactionAcceptLegacyCaseInviteToken(
     const userRef = db.collection("users").doc(uid);
     tx.set(
       userRef,
-      role === "attorney"
+      isCounsel
         ? {
             role: "attorney",
+            accountType: "attorney",
             onboardingStep: "subscribed",
+            subscriptionTier: "attorney_pro",
+            subscriptionStatus: "active",
+            accessLevel: "attorney",
+            entitlementFlags: COUNSEL_ENTITLEMENT_FLAGS,
           }
         : {
             role: "parent",
@@ -1343,6 +1483,20 @@ async function transactionAcceptLegacyCaseInviteToken(
           },
       { merge: true }
     );
+
+    if (isCounsel) {
+      const attorneyCaseRef = userRef.collection("cases").doc(caseId);
+      tx.set(
+        attorneyCaseRef,
+        {
+          caseId,
+          role: "attorney",
+          linkedAt: FieldValue.serverTimestamp(),
+          status: "active",
+        },
+        { merge: true }
+      );
+    }
 
     const nextUses = uses + 1;
     const accepted = nextUses >= maxUses;
@@ -1372,7 +1526,8 @@ async function transactionAcceptLegacyCaseInviteToken(
 
 async function transactionAcceptCoparentFirestoreInvite(
   uid: string,
-  inviteRef: admin.firestore.DocumentReference
+  inviteRef: admin.firestore.DocumentReference,
+  authPhone: string
 ): Promise<{ caseId: string; role: string; alreadyMember: boolean }> {
   return db.runTransaction(async (tx) => {
     const inviteSnap = await tx.get(inviteRef);
@@ -1392,6 +1547,9 @@ async function transactionAcceptCoparentFirestoreInvite(
     if (senderUid && senderUid === uid) {
       throw new HttpsError("invalid-argument", "You cannot accept your own invite.");
     }
+    if (status === "revoked") {
+      throw new HttpsError("failed-precondition", "Invite was revoked by the sender.");
+    }
     if (status !== "pending") {
       throw new HttpsError("failed-precondition", "Invite already used.");
     }
@@ -1410,6 +1568,8 @@ async function transactionAcceptCoparentFirestoreInvite(
       );
       throw new HttpsError("failed-precondition", "Invite expired.");
     }
+
+    assertCoparentInvitePhoneMatchesIfBound(inv, authPhone);
 
     const role = "coparent";
     const caseRef = db.collection("cases").doc(caseId);
@@ -1542,9 +1702,10 @@ export const acceptCaseInvite = onCall(async (request) => {
   const resolved = await resolveCoparentOrCaseInviteByToken(token);
   let result: { caseId: string; role: string; alreadyMember: boolean };
   let ledgerInviteId = token;
+  const authPhone = String(request.auth?.token?.phone_number ?? "");
 
   if (resolved.kind === "coparentInvite") {
-    result = await transactionAcceptCoparentFirestoreInvite(uid, resolved.ref);
+    result = await transactionAcceptCoparentFirestoreInvite(uid, resolved.ref, authPhone);
   } else {
     ledgerInviteId = resolved.id;
     result = await transactionAcceptLegacyCaseInviteToken(uid, resolved.ref);
@@ -1932,6 +2093,18 @@ export const createCoparentInviteCode = onCall(async (request) => {
     throw new HttpsError("permission-denied", "Attorney accounts cannot create co-parent invites.");
   }
 
+  const recipientRaw = trimMax(String(request.data?.recipientPhoneE164 ?? ""), 40);
+  const normalizedRecipient = recipientRaw ? normalizePhone(recipientRaw) : "";
+  const digitsOnly = normalizedRecipient.replace(/\+/g, "").replace(/\D/g, "");
+  if (normalizedRecipient && digitsOnly.length < 8) {
+    throw new HttpsError("invalid-argument", "Enter a valid international phone number including country code.");
+  }
+  const intendedRecipient = {
+    userId: null as string | null,
+    email: null as string | null,
+    phone: normalizedRecipient && digitsOnly.length >= 8 ? normalizedRecipient : null,
+  };
+
   const token = randomUUID();
   const ref = db.collection("coparentInvites").doc(token);
   const collide = await ref.get();
@@ -1942,11 +2115,6 @@ export const createCoparentInviteCode = onCall(async (request) => {
   const expiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + COPARENT_INVITE_TTL_MS);
   const universalLink = `https://parentledger.org/invite/${token}`;
   const deepLink = `parentledger://invite/${token}`;
-  const intendedRecipient = {
-    userId: null,
-    email: null,
-    phone: null,
-  };
 
   const batch = db.batch();
   batch.set(ref, {
@@ -1954,8 +2122,9 @@ export const createCoparentInviteCode = onCall(async (request) => {
     workspaceId: caseId,
     senderUid: uid,
     intendedRecipientEmail: null,
-    intendedRecipientPhone: null,
+    intendedRecipientPhone: intendedRecipient.phone,
     intendedRecipientUserId: null,
+    intendedRecipient,
     recipientStatus: "pending",
     createdAt: FieldValue.serverTimestamp(),
     acceptedAt: null,
@@ -2028,6 +2197,124 @@ export const createCoparentInviteCode = onCall(async (request) => {
     appDeepLink: deepLink,
     expiresAt: expiresAt.toDate().toISOString(),
   };
+});
+
+/** Binds a recipient E.164 phone to an existing pending `coparentInvites/{token}` (sender only). */
+export const setCoparentInviteRecipientPhone = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const ip = getRequestIp(request as unknown as Record<string, unknown>);
+  await enforceRateLimit(`setCoparentInviteRecipientPhone_uid_${uid}`);
+  await enforceRateLimit(`setCoparentInviteRecipientPhone_ip_${ip}`);
+
+  const token = asTrimmedString(request.data?.token, 200);
+  const recipientRaw = trimMax(String(request.data?.recipientPhoneE164 ?? ""), 40);
+  if (!token) {
+    throw new HttpsError("invalid-argument", "token is required.");
+  }
+  const normalizedRecipient = recipientRaw ? normalizePhone(recipientRaw) : "";
+  const digitsOnly = normalizedRecipient.replace(/\+/g, "").replace(/\D/g, "");
+  if (!normalizedRecipient || digitsOnly.length < 8) {
+    throw new HttpsError("invalid-argument", "recipientPhoneE164 is required.");
+  }
+  const intendedRecipient = {
+    userId: null as string | null,
+    email: null as string | null,
+    phone: normalizedRecipient,
+  };
+
+  const ref = db.collection("coparentInvites").doc(token);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Invite not found.");
+  }
+  const d = snap.data() ?? {};
+  if (String(d["senderUid"] ?? "") !== uid) {
+    throw new HttpsError("permission-denied", "You can only update invites you created.");
+  }
+  if (String(d["status"] ?? "") !== "pending") {
+    throw new HttpsError("failed-precondition", "This invite cannot be updated.");
+  }
+
+  await ref.set(
+    {
+      intendedRecipientPhone: normalizedRecipient,
+      intendedRecipientUserId: null,
+      intendedRecipientEmail: null,
+      intendedRecipient,
+    },
+    { merge: true }
+  );
+  await db.collection("invites").doc(token).set(
+    {
+      intendedRecipient,
+    },
+    { merge: true }
+  );
+
+  await db.collection("inviteLogs").add({
+    event: "coparent_invite_recipient_phone_set",
+    token,
+    uid,
+    ip,
+    timestamp: FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true };
+});
+
+/** Sender revokes a pending co-parent token invite before it is accepted. */
+export const revokeCoparentInviteBySender = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const ip = getRequestIp(request as unknown as Record<string, unknown>);
+  await enforceRateLimit(`revokeCoparentInviteBySender_uid_${uid}`);
+  await enforceRateLimit(`revokeCoparentInviteBySender_ip_${ip}`);
+
+  const token = asTrimmedString(request.data?.token, 200);
+  if (!token) {
+    throw new HttpsError("invalid-argument", "token is required.");
+  }
+  const ref = db.collection("coparentInvites").doc(token);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Invite not found.");
+  }
+  const d = snap.data() ?? {};
+  if (String(d["senderUid"] ?? "") !== uid) {
+    throw new HttpsError("permission-denied", "You can only revoke invites you created.");
+  }
+  const status = String(d["status"] ?? "");
+  if (status !== "pending") {
+    throw new HttpsError("failed-precondition", "Only pending invites can be revoked.");
+  }
+
+  await ref.set(
+    {
+      status: "revoked",
+      recipientStatus: "revoked",
+      revokedAt: FieldValue.serverTimestamp(),
+      revokedByUid: uid,
+    },
+    { merge: true }
+  );
+  await db.collection("invites").doc(token).set(
+    {
+      status: "revoked",
+      recipientStatus: "revoked",
+      revokedAt: FieldValue.serverTimestamp(),
+      revokedByUid: uid,
+    },
+    { merge: true }
+  );
+
+  await db.collection("inviteLogs").add({
+    event: "coparent_invite_revoked_by_sender",
+    token,
+    uid,
+    ip,
+    timestamp: FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true };
 });
 
 /** Accepts a co-parent invite code and links the signed-in user to the inviter's case. */
@@ -2124,6 +2411,7 @@ export const acceptCoparentInviteCode = onCall(async (request) => {
           parentType: (userData?.["parentType"] as string | undefined) ?? "mom",
           accessLevel: (userData?.["accessLevel"] as string | undefined) ?? "free",
           subscriptionTier: (userData?.["subscriptionTier"] as string | undefined) ?? "free",
+          joinedViaCoparentInvite: true,
         },
         { merge: true }
       );
@@ -2134,6 +2422,7 @@ export const acceptCoparentInviteCode = onCall(async (request) => {
 
       tx.update(caseRef, {
         [MEMBER_IDS]: FieldValue.arrayUnion(uid),
+        participants: FieldValue.arrayUnion(uid),
       });
 
       tx.set(memberRef, {
@@ -2251,6 +2540,39 @@ function arrayRemoveUpdatesForUser(caseData: Record<string, unknown>, uid: strin
   }
   return updates;
 }
+
+/** Permanently deletes the signed-in Auth user and scrubs primary Firestore links. */
+export const deleteMyAccount = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const ip = getRequestIp(request as unknown as Record<string, unknown>);
+  await enforceRateLimit(`deleteMyAccount_uid_${uid}`);
+  await enforceRateLimit(`deleteMyAccount_ip_${ip}`);
+
+  const userSnap = await db.collection("users").doc(uid).get();
+  const role = userSnap.exists
+    ? String((userSnap.data() ?? {})["role"] ?? "parent")
+    : "parent";
+
+  try {
+    await performFullAccountDeletion(uid);
+  } catch (e) {
+    console.error("deleteMyAccount failed", { uid, e });
+    if (e instanceof HttpsError) {
+      throw e;
+    }
+    throw new HttpsError("internal", "Could not complete account deletion. Try again or contact support.");
+  }
+
+  await db.collection("inviteLogs").add({
+    event: "account_deleted",
+    uid,
+    ip,
+    role,
+    timestamp: FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true, missingUserDoc: !userSnap.exists };
+});
 
 /** Parent removes the other parent from the shared case; target receives a new solo case. */
 export const removeCoParentFromCase = onCall(async (request) => {

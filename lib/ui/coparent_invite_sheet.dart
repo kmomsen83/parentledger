@@ -7,13 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../design/design.dart';
 import '../design/pl_premium_components.dart';
 import '../repositories/invite_repository.dart';
 import '../services/coparent_invite_code_service.dart';
+import '../services/invite_share_helper.dart';
 import '../services/firestore_fields.dart';
 import 'invite_phone_sheet.dart';
 
@@ -62,6 +62,7 @@ class _CoparentInviteSheet extends StatefulWidget {
 class _CoparentInviteSheetState extends State<_CoparentInviteSheet>
     with TickerProviderStateMixin {
   bool _loading = true;
+  bool _sharing = false;
   String? _error;
   CoparentInviteLinkResult? _result;
   String? _caseId;
@@ -179,14 +180,42 @@ class _CoparentInviteSheetState extends State<_CoparentInviteSheet>
       );
       return;
     }
+    if (_sharing) return;
+    setState(() => _sharing = true);
     HapticFeedback.mediumImpact();
-    final name = await _inviterShortNameResolved();
-    final body = CoparentInviteCodeService.shareMessageForInviter(
-      inviterFirstName: name,
-      invite: r,
-    );
-    await Share.share(body);
-    if (mounted) setState(() {});
+    try {
+      final name = await _inviterShortNameResolved();
+      final body = CoparentInviteCodeService.shareMessageForInviter(
+        inviterFirstName: name,
+        invite: r,
+      );
+      if (!mounted) return;
+      await InviteShareHelper.shareWithClipboardFallback(
+        context,
+        body,
+        subject: 'ParentLedger co-parent invite',
+        showSnack: (msg) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        },
+      );
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  /// Primary CTA: close this sheet, then collect phone number for SMS-backed invite.
+  void _openPhoneInviteFromPrimary() {
+    final nav = Navigator.of(context);
+    nav.pop();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!nav.mounted) return;
+      showInvitePhoneSheet(
+        nav.context,
+        role: 'coparent',
+        reuseSecureInvite: _result,
+      );
+    });
   }
 
   Future<void> _copyLink() async {
@@ -412,9 +441,9 @@ class _CoparentInviteSheetState extends State<_CoparentInviteSheet>
           const SizedBox(height: 8),
           if (_result != null && !_loading) ...[
             PLPrimaryButton(
-              label: context.tTone('sendInvite_neutral'),
-              icon: Icons.ios_share_rounded,
-              onPressed: _share,
+              label: context.tTone('sendInvite'),
+              icon: Icons.sms_outlined,
+              onPressed: _openPhoneInviteFromPrimary,
             ),
             const SizedBox(height: 10),
             Row(
@@ -558,12 +587,9 @@ class _CoparentInviteSheetState extends State<_CoparentInviteSheet>
                   ],
                   if (!isOnboarding) const SizedBox(height: 4),
                   TextButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      showInvitePhoneSheet(context, role: 'coparent');
-                    },
+                    onPressed: (_sharing || _loading) ? null : _share,
                     child: Text(
-                      'Invite by phone instead',
+                      'Share secure invite',
                       style: PLDesign.caption.copyWith(
                         color: PLDesign.primary.withValues(alpha: 0.95),
                         fontWeight: FontWeight.w600,

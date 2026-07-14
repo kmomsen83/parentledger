@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:parentledger/l10n/context_l10n.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
@@ -28,7 +30,8 @@ import '../services/profile_media_service.dart';
 import '../services/revenuecat_service.dart';
 import '../services/subscription_user_firestore_sync.dart';
 import '../services/server_billing_sync.dart';
-import 'subscription/manage_plan_screen.dart';
+import '../services/subscription_navigation_service.dart';
+import '../util/platform_detect.dart';
 import 'children_list_screen.dart';
 import 'expenses_list_screen.dart';
 import 'entry_screen.dart';
@@ -36,8 +39,10 @@ import 'enter_invite_code_screen.dart';
 import 'help_center_screen.dart';
 import 'coparent_invite_sheet.dart';
 import 'invite_attorney_sheet.dart';
+import '../services/coparent_invite_code_service.dart';
 import '../services/invite_link_service.dart';
 import 'invite_phone_sheet.dart';
+import 'widgets/delete_account_dialogs.dart';
 import 'widgets/case_connections_section.dart';
 
 import 'settings/refund_help_screen.dart';
@@ -53,6 +58,7 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   double _uploadProgress = 0;
   bool _uploading = false;
+  File? _avatarRetryFile;
   Map<String, dynamic>? _inviteStatus;
 
   @override
@@ -68,7 +74,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   /// Uses case [memberIds] (not legacy `members` subcollection).
   Future<Map<String, dynamic>> _loadInviteConnectionStatus() async {
-    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      // Auth raced ahead of this post-frame callback (sign-out / session expiry).
+      // Returning 'none' keeps the existing UI branches happy without throwing.
+      return const {'status': 'none'};
+    }
+    final uid = user.uid;
     final db = FirebaseFirestore.instance;
 
     final userDoc = await db.collection('users').doc(uid).get();
@@ -102,6 +114,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'inviteId': doc.id,
         'toPhone': data['toPhone']?.toString(),
         'role': data['role']?.toString() ?? 'coparent',
+        'inviteChannel': 'caseInvite',
+      };
+    }
+
+    final coparentInvites = await db
+        .collection('coparentInvites')
+        .where('senderUid', isEqualTo: uid)
+        .where('caseId', isEqualTo: caseId)
+        .where('status', isEqualTo: 'pending')
+        .limit(1)
+        .get();
+
+    if (coparentInvites.docs.isNotEmpty) {
+      final doc = coparentInvites.docs.first;
+      final data = doc.data();
+      return {
+        'status': 'pending',
+        'inviteId': doc.id,
+        'toPhone': data['intendedRecipientPhone']?.toString(),
+        'role': 'coparent',
+        'inviteChannel': 'coparentFirestore',
       };
     }
 
@@ -210,11 +243,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _uploadPhoto(File file) async {
+    _avatarRetryFile = file;
     try {
-      setState(() {
-        _uploading = true;
-        _uploadProgress = 0;
-      });
+      if (mounted) {
+        setState(() {
+          _uploading = true;
+          _uploadProgress = 0;
+        });
+      }
 
       await ProfileMediaService.uploadAvatarJpeg(
         file,
@@ -224,29 +260,86 @@ class _ProfileScreenState extends State<ProfileScreen> {
         },
       );
       if (!mounted) return;
-      setState(() => _uploading = false);
+      _avatarRetryFile = null;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tTone('profilePhotoUpdated'))),
       );
+    } on TimeoutException catch (e, st) {
+      await CrashlyticsService.recordError(
+        e,
+        st,
+        reason: 'profile_screen_avatar_timeout',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tTone('photoUploadTimeout')),
+          action: SnackBarAction(
+            label: context.tTone('retry'),
+            onPressed: () {
+              final retry = _avatarRetryFile;
+              if (retry != null) {
+                unawaited(_uploadPhoto(retry));
+              }
+            },
+          ),
+        ),
+      );
     } on FirebaseException catch (e) {
-      // storage/canceled — user backed out, UCrop/activity teardown, or task.cancel().
-      // Native logs often show Code -13040 / "The operation was cancelled".
-      if (mounted) setState(() => _uploading = false);
       if (e.code == 'storage/canceled' || e.code == 'canceled') {
         return;
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.tTone('uploadFailed'))),
+      await CrashlyticsService.recordError(
+        e,
+        StackTrace.current,
+        reason: 'profile_screen_avatar_storage',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tTone('photoUploadFailed')),
+          action: SnackBarAction(
+            label: context.tTone('retry'),
+            onPressed: () {
+              final retry = _avatarRetryFile;
+              if (retry != null) {
+                unawaited(_uploadPhoto(retry));
+              }
+            },
+          ),
+        ),
+      );
+    } catch (e, st) {
+      final silent = e.toString().toLowerCase().contains('cancel');
+      if (!silent) {
+        await CrashlyticsService.recordError(
+          e,
+          st,
+          reason: 'profile_screen_avatar_upload',
         );
       }
-    } catch (e) {
-      if (mounted) setState(() => _uploading = false);
-      final silent = e.toString().toLowerCase().contains('cancel');
       if (!silent && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.tTone('uploadFailed'))),
+          SnackBar(
+            content: Text(context.tTone('photoUploadFailed')),
+            action: SnackBarAction(
+              label: context.tTone('retry'),
+              onPressed: () {
+                final retry = _avatarRetryFile;
+                if (retry != null) {
+                  unawaited(_uploadPhoto(retry));
+                }
+              },
+            ),
+          ),
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _uploading = false;
+          _uploadProgress = 0;
+        });
       }
     }
   }
@@ -353,15 +446,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _restorePurchases() async {
     final cx = context.read<CaseContext>();
     if (cx.isAttorney) return;
+    await SubscriptionNavigationService.triggerRestoreFlow();
     try {
-      await Purchases.restorePurchases();
+      await RevenueCatService.restorePurchases();
       final active = await RevenueCatService.hasProEntitlement();
       if (!mounted) return;
       if (active) {
         await PremiumSyncService.syncPremiumWithBackend();
         final user = FirebaseAuth.instance.currentUser;
         if (user != null) {
-          final info = await Purchases.getCustomerInfo();
+          final info = await RevenueCatService.customerInfo();
           await SubscriptionUserFirestoreSync.applyProEntitlement(
             info: info,
             planKey: 'restore',
@@ -406,9 +500,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         await RevenueCatService.presentCustomerCenter();
     if (openedCustomerCenter) return;
 
-    final uri = Platform.isIOS
-        ? Uri.parse('https://apps.apple.com/account/subscriptions')
-        : Uri.parse('https://play.google.com/store/account/subscriptions');
+    final uri = kIsWeb
+        ? Uri.parse('mailto:support@parentledger.org?subject=ParentLedger%20subscription')
+        : isIOSPlatform
+            ? Uri.parse('https://apps.apple.com/account/subscriptions')
+            : Uri.parse('https://play.google.com/store/account/subscriptions');
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -418,12 +514,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _cancelPendingInvite(String inviteId) async {
+  Future<void> _cancelPendingInvite(
+    String inviteId, {
+    String? inviteChannel,
+  }) async {
     try {
-      await FirebaseFirestore.instance
-          .collection('caseInvites')
-          .doc(inviteId)
-          .delete();
+      if (inviteChannel == 'coparentFirestore') {
+        await CoparentInviteCodeService.revokeCoparentInviteBySender(inviteId);
+      } else {
+        await FirebaseFirestore.instance
+            .collection('caseInvites')
+            .doc(inviteId)
+            .delete();
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.tTone('inviteCancelled'))),
@@ -765,14 +868,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         const _AttorneyProfessionalAccessCard()
                       else ...[
                         _SubscriptionPanel(
-                          onManage: () async {
-                            await Navigator.push<void>(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => const ManagePlanScreen(),
-                              ),
-                            );
-                          },
+                          onManage: () => SubscriptionNavigationService.openManagePlan(
+                            context,
+                          ),
                           onCancel: _openSubscriptionManagement,
                           onRestore: _restorePurchases,
                         ),
@@ -799,6 +897,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ? 'Attorney — counsel workspace'
                             : 'Parent — family workspace',
                         onTap: () => _showAccountTypePicker(context, session),
+                      ),
+                      const SizedBox(height: 12),
+                      _ProfileTile(
+                        icon: Icons.delete_forever_rounded,
+                        title: context.tTone('deleteAccountTileTitle'),
+                        subtitle: context.tTone('deleteAccountTileSubtitle'),
+                        onTap: () => DeleteAccountDialogs.start(context),
+                        iconColor: PLDesign.danger,
+                        titleColor: PLDesign.danger,
                       ),
                       const SizedBox(height: 12),
                       _ProfileTile(
@@ -838,6 +945,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final inviteId = s['inviteId'] as String?;
       final phone = s['toPhone'] as String?;
       final role = s['role'] as String? ?? 'coparent';
+      final channel = s['inviteChannel'] as String?;
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Container(
@@ -875,7 +983,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   TextButton(
                     onPressed: inviteId == null
                         ? null
-                        : () => _cancelPendingInvite(inviteId),
+                        : () => _cancelPendingInvite(inviteId, inviteChannel: channel),
                     child: Text(context.tTone('cancelInvite')),
                   ),
                   const SizedBox(width: 8),
@@ -1073,15 +1181,21 @@ class _ProfileTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.iconColor,
+    this.titleColor,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final Color? iconColor;
+  final Color? titleColor;
 
   @override
   Widget build(BuildContext context) {
+    final ic = iconColor ?? PLDesign.primary;
+    final tc = titleColor ?? PLDesign.textPrimary;
     return Material(
       color: PLDesign.card,
       borderRadius: BorderRadius.circular(16),
@@ -1092,7 +1206,7 @@ class _ProfileTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             children: [
-              Icon(icon, color: PLDesign.primary, size: 26),
+              Icon(icon, color: ic, size: 26),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -1100,7 +1214,10 @@ class _ProfileTile extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: PLDesign.sectionTitle.copyWith(fontSize: 17),
+                      style: PLDesign.sectionTitle.copyWith(
+                        fontSize: 17,
+                        color: tc,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -1224,7 +1341,7 @@ class _SubscriptionPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<CustomerInfo>(
-      future: Purchases.getCustomerInfo(),
+      future: RevenueCatService.customerInfo(),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
           return const Padding(
@@ -1280,7 +1397,13 @@ class _SubscriptionPanel extends StatelessWidget {
                         side: const BorderSide(color: PLDesign.border),
                         foregroundColor: PLDesign.textPrimary,
                       ),
-                      child: Text(context.tTone('managePlan')),
+                      child: Text(
+                        hasActive
+                            ? context.tTone('managePlan')
+                            : (anyEnt != null && !anyEnt.isActive)
+                                ? 'Resubscribe'
+                                : context.tTone('managePlan'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),

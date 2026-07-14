@@ -30,9 +30,20 @@ service firebase.storage {
       );
     }
 
+    /// Avoid dereferencing `.data` when the user doc is missing (bootstrap race) — that can deny Storage.
+    function authUserDocPath() {
+      return /databases/(default)/documents/users/$(request.auth.uid);
+    }
+
+    function authUserRoleFromFirestore() {
+      return firestore.exists(authUserDocPath())
+        ? firestore.get(authUserDocPath()).data.get('role', 'parent')
+        : 'parent';
+    }
+
     function userPrimaryCase(caseId) {
-      let u = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
-      return u != null && u.get('caseId', '') == caseId;
+      return firestore.exists(authUserDocPath())
+        && firestore.get(authUserDocPath()).data.get('caseId', '') == caseId;
     }
 
     function canReadCaseStorage(caseId) {
@@ -54,7 +65,7 @@ service firebase.storage {
         )
         || (
           (participantViaCaseDoc(caseId) || userPrimaryCase(caseId))
-          && !(firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('role', 'parent') == 'attorney')
+          && authUserRoleFromFirestore() != 'attorney'
         )
       );
     }
