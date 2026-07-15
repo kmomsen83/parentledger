@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { withBasePath } from "@/lib/base-path";
 import { Button } from "@/components/ui/button";
 
 const NAV = [
@@ -67,7 +68,11 @@ export function AppSidebar() {
       <Button
         variant="ghost"
         className="justify-start gap-3 text-[#5D6D7E]"
-        onClick={() => signOut({ callbackUrl: "/login" })}
+        onClick={() =>
+          signOut({
+            callbackUrl: `${typeof window !== "undefined" ? window.location.origin : ""}${withBasePath("/login")}`,
+          })
+        }
       >
         <LogOut className="h-4 w-4" />
         Logout

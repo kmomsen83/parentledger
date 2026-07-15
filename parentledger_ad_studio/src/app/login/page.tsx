@@ -1,16 +1,73 @@
 "use client";
 
-import { signIn } from "next-auth/react";
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { apiFetch, withBasePath } from "@/lib/base-path";
+
+const AUTH_TIMEOUT_MS = 20_000;
+
+function withTimeout(ms: number): AbortSignal {
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(), ms);
+  return ctrl.signal;
+}
+
+/**
+ * Credentials sign-in without next-auth/react `signIn()`.
+ * Soft client navigations can hang behind Firebase + basePath; after a
+ * successful auth cookie we do a full page load to /dashboard instead.
+ */
+async function credentialsSignIn(input: {
+  email: string;
+  password: string;
+  totp?: string;
+}) {
+  const csrfRes = await apiFetch("/api/auth/csrf", {
+    signal: withTimeout(AUTH_TIMEOUT_MS),
+  });
+  const csrfJson = (await csrfRes.json().catch(() => null)) as {
+    csrfToken?: string;
+  } | null;
+  if (!csrfRes.ok || !csrfJson?.csrfToken) {
+    throw new Error("CSRF_UNAVAILABLE");
+  }
+
+  const body = new URLSearchParams({
+    csrfToken: csrfJson.csrfToken,
+    email: input.email,
+    password: input.password,
+    callbackUrl: `${window.location.origin}${withBasePath("/dashboard")}`,
+  });
+  if (input.totp) body.set("totp", input.totp);
+
+  const res = await apiFetch("/api/auth/callback/credentials", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      "X-Auth-Return-Redirect": "1",
+    },
+    body,
+    signal: withTimeout(AUTH_TIMEOUT_MS),
+  });
+
+  const data = (await res.json().catch(() => null)) as { url?: string } | null;
+  if (!res.ok || !data?.url) {
+    return { ok: false as const, error: "CredentialsSignin" };
+  }
+
+  const err = new URL(data.url, window.location.origin).searchParams.get("error");
+  if (err) {
+    return { ok: false as const, error: err };
+  }
+
+  return { ok: true as const };
+}
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
@@ -23,47 +80,68 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
 
-    if (!needs2FA) {
-      const pre = await fetch("/api/auth/precheck", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      }).then((r) => r.json());
+    try {
+      if (!needs2FA) {
+        const preRes = await apiFetch("/api/auth/precheck", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+          signal: withTimeout(AUTH_TIMEOUT_MS),
+        });
+        const pre = (await preRes.json().catch(() => null)) as {
+          ok?: boolean;
+          locked?: boolean;
+          requires2FA?: boolean;
+        } | null;
 
-      if (pre.locked) {
-        setLoading(false);
-        setError("Account temporarily locked after too many failed attempts. Try again later.");
-        return;
+        if (!preRes.ok || !pre || typeof pre.ok !== "boolean") {
+          setError("Sign-in service unavailable. Please try again.");
+          return;
+        }
+        if (pre.locked) {
+          setError(
+            "Account temporarily locked after too many failed attempts. Try again later.",
+          );
+          return;
+        }
+        if (!pre.ok) {
+          setError("Invalid email or password.");
+          return;
+        }
+        if (pre.requires2FA) {
+          setNeeds2FA(true);
+          return;
+        }
       }
-      if (!pre.ok) {
-        setLoading(false);
-        setError("Invalid email or password.");
-        return;
-      }
-      if (pre.requires2FA) {
-        setNeeds2FA(true);
-        setLoading(false);
-        return;
-      }
-    }
 
-    const res = await signIn("credentials", {
-      email,
-      password,
-      totp: totp || undefined,
-      redirect: false,
-    });
-    setLoading(false);
-    if (res?.error) {
-      setError(
-        needs2FA
-          ? "Invalid authenticator code or credentials."
-          : "Invalid email or password.",
-      );
+      const res = await credentialsSignIn({
+        email,
+        password,
+        totp: totp || undefined,
+      });
+      if (!res.ok) {
+        setError(
+          needs2FA
+            ? "Invalid authenticator code or credentials."
+            : "Invalid email or password.",
+        );
+        return;
+      }
+
+      // Full navigation — App Router soft nav can hang after auth cookie set.
+      window.location.assign(withBasePath("/dashboard"));
       return;
+    } catch (err) {
+      const aborted =
+        err instanceof DOMException && err.name === "AbortError";
+      setError(
+        aborted
+          ? "Sign-in timed out. Please refresh and try again."
+          : "Sign-in failed. Please try again.",
+      );
+    } finally {
+      setLoading(false);
     }
-    router.push("/dashboard");
-    router.refresh();
   }
 
   return (
@@ -89,7 +167,7 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                disabled={needs2FA}
+                disabled={needs2FA || loading}
               />
             </div>
             <div className="space-y-2">
@@ -101,7 +179,7 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                disabled={needs2FA}
+                disabled={needs2FA || loading}
               />
             </div>
             {needs2FA ? (
@@ -114,6 +192,7 @@ export default function LoginPage() {
                   value={totp}
                   onChange={(e) => setTotp(e.target.value)}
                   required
+                  disabled={loading}
                 />
               </div>
             ) : null}

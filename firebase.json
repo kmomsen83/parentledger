@@ -114,6 +114,18 @@
         "headers": [
           { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
         ]
+      },
+      {
+        "source": "/studio",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        ]
+      },
+      {
+        "source": "/studio/**",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        ]
       }
     ],
     "rewrites": [
@@ -127,6 +139,20 @@
       { "source": "/privacy", "destination": "/privacy.html" },
       { "source": "/admin", "destination": "/admin/index.html" },
       { "source": "/admin/**", "destination": "/admin/index.html" },
+      {
+        "source": "/studio",
+        "run": {
+          "serviceId": "parentledger-ad-studio",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/studio/**",
+        "run": {
+          "serviceId": "parentledger-ad-studio",
+          "region": "us-central1"
+        }
+      },
       { "source": "**", "destination": "/index.html" }
     ],
     "ignore": [

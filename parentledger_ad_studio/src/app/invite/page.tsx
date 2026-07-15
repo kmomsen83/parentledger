@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/base-path";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -22,7 +23,7 @@ function InviteAcceptForm() {
 
   useEffect(() => {
     if (!token) return;
-    fetch(`/api/invites/accept?token=${encodeURIComponent(token)}`)
+    apiFetch(`/api/invites/accept?token=${encodeURIComponent(token)}`)
       .then((r) => r.json())
       .then((json) => {
         if (json.error) {
@@ -42,7 +43,7 @@ function InviteAcceptForm() {
       return;
     }
     setLoading(true);
-    const res = await fetch("/api/invites/accept", {
+    const res = await apiFetch("/api/invites/accept", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token, name, password }),

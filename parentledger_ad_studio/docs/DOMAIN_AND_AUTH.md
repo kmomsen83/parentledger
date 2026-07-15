@@ -5,51 +5,76 @@ ParentLedger Ad Studio is a **private internal tool**. It must not be publicly u
 ## Canonical production URL
 
 ```env
-APP_URL=https://studio.parentledger.org
-AUTH_URL=https://studio.parentledger.org
+APP_URL=https://parentledger.org/studio
+AUTH_URL=https://parentledger.org/studio
+BASE_PATH=/studio
 ```
 
-Use `studio.parentledger.org` as the public hostname for DNS, TLS, Auth.js callbacks, and cookie settings.
+The app is served under the **`/studio` path** on `parentledger.org` (not a separate subdomain).
 
-> Note: marketing references may say `studio.parentledger.com`. This project’s configured production host is **`studio.parentledger.org`** via `APP_URL`.
+## Why `/studio` was opening `/landing`
 
-## DNS setup
+`parentledger.org` is Firebase Hosting for the Flutter web app. The catch-all rewrite sent **every unknown path** (including `/studio`) to Flutter `index.html`, and the web landing gate then sent unsigned visitors to `/landing`.
 
-Point the hostname to your hosting provider:
+That is fixed by:
 
-| Record | Host | Value |
-| --- | --- | --- |
-| `A` / `AAAA` or `CNAME` | `studio` | Provider target for the Ad Studio deployment |
+1. Firebase Hosting rewrites for `/studio` and `/studio/**` → Cloud Run service `parentledger-ad-studio`
+2. Flutter landing gate skipping paths under `/studio`
 
-Examples:
+Until the Cloud Run service is deployed and Firebase Hosting is redeployed, `/studio` will not serve Ad Studio.
 
-### Vercel
+## Firebase + Cloud Run (recommended)
 
-1. Project → Settings → Domains → add `studio.parentledger.org`
-2. Create the DNS record Vercel shows (usually `CNAME studio → cname.vercel-dns.com`)
-3. Wait for TLS certificate issuance
-4. Set production env vars (below) and redeploy
+1. Build and deploy Ad Studio to Cloud Run in the same GCP project as Firebase (`parentledger-prod`):
 
-### Railway / Render / Fly.io
+```bash
+cd parentledger_ad_studio
+gcloud run deploy parentledger-ad-studio \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --set-env-vars "BASE_PATH=/studio,APP_URL=https://parentledger.org/studio,AUTH_URL=https://parentledger.org/studio,AUTH_TRUST_HOST=true"
+# Also set AUTH_SECRET, DATABASE_URL, and other secrets via Secret Manager / --set-secrets
+```
 
-1. Attach custom domain `studio.parentledger.org` in the service settings
-2. Create the `CNAME` (or `A`) record provided by the host
-3. Enable HTTPS / managed certificates
-4. Ensure the service listens on the platform’s assigned port and trusts `X-Forwarded-*` headers
+2. Redeploy Firebase Hosting so the `/studio` rewrites in `firebase.json` are live:
 
-### Reverse proxy (nginx / Cloudflare)
+```bash
+firebase deploy --only hosting
+```
 
-- Terminate TLS for `studio.parentledger.org`
-- Proxy to the Node process (`next start`) or container
+3. Confirm `https://parentledger.org/studio/login` loads Ad Studio (not `/landing`).
+
+## DNS / hosting setup
+
+`parentledger.org` already points at Firebase. Ad Studio is mounted at `/studio` via Hosting → Cloud Run rewrite.
+
+| Approach | Notes |
+| --- | --- |
+| Firebase → Cloud Run | Configured in root `firebase.json` (`serviceId: parentledger-ad-studio`) |
+| Same host, path rewrite | Do **not** strip `/studio` — Next.js `BASE_PATH=/studio` expects the prefix |
+
+### Reverse proxy (nginx / Cloudflare) — alternative
+
+- Terminate TLS for `parentledger.org`
+- Proxy `/studio` (and `/studio/*`) to the Node process (`next start`) or container
 - Forward `Host`, `X-Forwarded-Proto=https`, `X-Forwarded-For`
+- Keep the `/studio` prefix (matches Next.js `basePath`)
 - Do not expose `/storage`, Postgres, or render worker ports publicly
+
+### Vercel / Railway / similar
+
+1. Deploy Ad Studio as its own service (or path-routed project)
+2. Set production env vars below (`APP_URL`, `AUTH_URL`, `BASE_PATH=/studio`)
+3. Point Firebase `/studio` rewrite at that backend (Cloud Run is the path that keeps `parentledger.org` as the host)
 
 ## Required production environment
 
 ```env
 NODE_ENV=production
-APP_URL=https://studio.parentledger.org
-AUTH_URL=https://studio.parentledger.org
+APP_URL=https://parentledger.org/studio
+AUTH_URL=https://parentledger.org/studio
+BASE_PATH=/studio
 AUTH_SECRET=<long-random-secret>
 AUTH_TRUST_HOST=true
 AUTH_COOKIE_DOMAIN=.parentledger.org
@@ -62,21 +87,21 @@ ALLOW_DEV_ADMIN=false
 
 Optional cookie domain:
 
-- `AUTH_COOKIE_DOMAIN=.parentledger.org` if you need cookies scoped to ParentLedger subdomains
-- Leave empty to default to host-only cookies for `studio.parentledger.org`
+- `AUTH_COOKIE_DOMAIN=.parentledger.org` if you need cookies scoped across ParentLedger subdomains/paths
+- Leave empty for host-only cookies on `parentledger.org`
 
 ## Auth.js / Auth callback URLs
 
-With Auth.js (NextAuth v5) credentials provider:
+With Auth.js (NextAuth v5) credentials provider and `BASE_PATH=/studio`:
 
 | Setting | Value |
 | --- | --- |
-| Application URL | `https://studio.parentledger.org` |
-| Auth base | `https://studio.parentledger.org/api/auth` |
-| Sign-in page | `https://studio.parentledger.org/login` |
-| CSRF / session endpoints | `https://studio.parentledger.org/api/auth/*` |
-| Invite accept | `https://studio.parentledger.org/invite?token=...` |
-| Password reset | `https://studio.parentledger.org/reset-password?token=...` |
+| Application URL | `https://parentledger.org/studio` |
+| Auth base | `https://parentledger.org/studio/api/auth` |
+| Sign-in page | `https://parentledger.org/studio/login` |
+| CSRF / session endpoints | `https://parentledger.org/studio/api/auth/*` |
+| Invite accept | `https://parentledger.org/studio/invite?token=...` |
+| Password reset | `https://parentledger.org/studio/reset-password?token=...` |
 
 Trusted host:
 
@@ -93,7 +118,7 @@ Production cookies are configured as:
 - Session max age from `AUTH_SESSION_MAX_AGE_HOURS` (default 8 hours)
 - Server-side `AuthSession` rows enable revocation
 
-Unauthenticated users are redirected to `/login`. Authenticated users hitting `/login` or `/` are redirected to `/dashboard`.
+Unauthenticated users are redirected to `/login` (publicly `…/studio/login`). Authenticated users hitting `/login` or `/` are redirected to `/dashboard`.
 
 ## Access model
 
@@ -123,4 +148,4 @@ DEV_ADMIN_EMAIL=...
 DEV_ADMIN_PASSWORD=...
 ```
 
-These are rejected when `NODE_ENV=production`.
+These are rejected when `NODE_ENV=production` on a real HTTPS production `APP_URL`.

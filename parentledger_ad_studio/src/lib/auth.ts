@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Role } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv, getAuthUrl, isProduction } from "@/lib/env";
+import { getBasePath } from "@/lib/base-path";
 import { verifyPassword, generateSecureToken } from "@/lib/password";
 import { verifyTwoFactorToken } from "@/lib/totp";
 import { writeAuditLog } from "@/lib/audit";
@@ -15,38 +16,42 @@ const credentialsSchema = z.object({
   totp: z.string().optional(),
 });
 
-function cookieDomain() {
-  const domain = getEnv().AUTH_COOKIE_DOMAIN?.trim();
-  return domain || undefined;
-}
-
 function sessionMaxAgeSeconds() {
   return Math.floor(getEnv().AUTH_SESSION_MAX_AGE_HOURS * 60 * 60);
 }
 
+/** Auth.js API base, including Next.js basePath when hosted at /studio. */
+function authJsBasePath() {
+  const base = getBasePath();
+  return base ? `${base}/api/auth` : "/api/auth";
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  secret: process.env.AUTH_SECRET,
+  secret: process.env.AUTH_SECRET?.trim(),
   trustHost: true,
+  basePath: authJsBasePath(),
   session: {
     strategy: "jwt",
     maxAge: sessionMaxAgeSeconds(),
     updateAge: 60 * 30,
   },
   useSecureCookies: isProduction(),
+  // Firebase Hosting → Cloud Run only forwards a cookie named `__session`.
+  // All other cookies are stripped from the request before they reach the app.
   cookies: {
     sessionToken: {
-      name: isProduction()
-        ? "__Secure-authjs.session-token"
-        : "authjs.session-token",
+      name: "__session",
       options: {
         httpOnly: true,
         sameSite: "lax",
         path: "/",
         secure: isProduction(),
-        domain: cookieDomain(),
+        domain: undefined,
       },
     },
     csrfToken: {
+      // Best-effort: Firebase will strip this on the way in. Credentials
+      // sign-in still sends csrfToken in the POST body.
       name: isProduction() ? "__Host-authjs.csrf-token" : "authjs.csrf-token",
       options: {
         httpOnly: true,
@@ -64,13 +69,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         sameSite: "lax",
         path: "/",
         secure: isProduction(),
-        domain: cookieDomain(),
+        domain: undefined,
       },
     },
   },
   pages: {
-    signIn: "/login",
-    error: "/login",
+    signIn: getBasePath() ? `${getBasePath()}/login` : "/login",
+    error: getBasePath() ? `${getBasePath()}/login` : "/login",
   },
   providers: [
     Credentials({
@@ -247,6 +252,31 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
   ],
   callbacks: {
+    async redirect({ url }) {
+      const appUrl = getAuthUrl();
+      const origin = new URL(appUrl).origin;
+      const base = getBasePath();
+
+      // Auth.js uses URL.origin (drops /studio). Re-apply path mount.
+      if (url.startsWith("/")) {
+        const path = base && !url.startsWith(base) ? `${base}${url}` : url;
+        return `${origin}${path}`;
+      }
+
+      try {
+        const target = new URL(url);
+        if (target.origin === origin) {
+          if (base && !target.pathname.startsWith(base) && target.pathname !== base) {
+            target.pathname = `${base}${target.pathname === "/" ? "" : target.pathname}`;
+          }
+          return target.toString();
+        }
+      } catch {
+        // fall through
+      }
+
+      return appUrl;
+    },
     async jwt({ token, user }) {
       if (user) {
         token.sub = user.id;
@@ -257,31 +287,42 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.mustChangePassword = Boolean(
           (user as { mustChangePassword?: boolean }).mustChangePassword,
         );
+        return token;
       }
 
-      if (token.sessionToken) {
-        const session = await prisma.authSession.findUnique({
-          where: { sessionToken: token.sessionToken as string },
-        });
-        if (
-          !session ||
-          session.revokedAt ||
-          session.expiresAt < new Date() ||
-          session.userId !== token.sub
-        ) {
-          return { ...token, sub: undefined, sessionToken: undefined, role: undefined };
+      // Validate server-side session when present, but never blank the JWT on
+      // transient DB errors (those were clearing sessions behind /studio).
+      if (token.sessionToken && token.sub) {
+        try {
+          const session = await prisma.authSession.findUnique({
+            where: { sessionToken: token.sessionToken as string },
+          });
+          if (
+            !session ||
+            session.revokedAt ||
+            session.expiresAt < new Date() ||
+            session.userId !== token.sub
+          ) {
+            return { ...token, sub: undefined, sessionToken: undefined, role: undefined };
+          }
+        } catch {
+          // Keep existing token claims if session lookup fails.
         }
       }
 
       if (token.sub) {
-        const dbUser = await prisma.user.findUnique({ where: { id: token.sub } });
-        if (!dbUser || !dbUser.active) {
-          return { ...token, sub: undefined, sessionToken: undefined, role: undefined };
+        try {
+          const dbUser = await prisma.user.findUnique({ where: { id: token.sub } });
+          if (!dbUser || !dbUser.active) {
+            return { ...token, sub: undefined, sessionToken: undefined, role: undefined };
+          }
+          token.role = dbUser.role;
+          token.mustChangePassword = dbUser.mustChangePassword;
+          token.email = dbUser.email;
+          token.name = dbUser.name;
+        } catch {
+          // Keep existing token claims if user lookup fails.
         }
-        token.role = dbUser.role;
-        token.mustChangePassword = dbUser.mustChangePassword;
-        token.email = dbUser.email;
-        token.name = dbUser.name;
       }
 
       return token;

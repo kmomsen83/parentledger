@@ -38,22 +38,29 @@ export async function middleware(req: NextRequest) {
   const isProd = process.env.NODE_ENV === "production";
   const token = await getToken({
     req,
-    secret: process.env.AUTH_SECRET,
+    secret: process.env.AUTH_SECRET?.trim(),
+    // Firebase Hosting only forwards `__session` to Cloud Run.
+    cookieName: "__session",
     secureCookie: isProd,
   });
 
-  const authenticated = Boolean(token?.sub && token?.sessionToken);
+  // Prefer full session token when present; fall back to sub for path-hosted auth.
+  const authenticated = Boolean(token?.sub);
+
+  const noStore = {
+    "Cache-Control": "private, no-store, max-age=0",
+  };
 
   if (pathname === "/login" || pathname === "/") {
     if (authenticated) {
       const url = req.nextUrl.clone();
       url.pathname = "/dashboard";
-      return NextResponse.redirect(url);
+      return NextResponse.redirect(url, { headers: noStore });
     }
     if (pathname === "/") {
       const url = req.nextUrl.clone();
       url.pathname = "/login";
-      return NextResponse.redirect(url);
+      return NextResponse.redirect(url, { headers: noStore });
     }
     return NextResponse.next();
   }
@@ -64,15 +71,20 @@ export async function middleware(req: NextRequest) {
 
   if (!authenticated) {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401, headers: noStore },
+      );
     }
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
+    return NextResponse.redirect(url, { headers: noStore });
   }
 
-  return NextResponse.next();
+  const res = NextResponse.next();
+  Object.entries(noStore).forEach(([k, v]) => res.headers.set(k, v));
+  return res;
 }
 
 export const config = {

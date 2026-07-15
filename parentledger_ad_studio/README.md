@@ -21,7 +21,7 @@ This is a **separate Next.js application**. It does not modify the ParentLedger 
 | Validation | Zod (client + server) |
 | Tests | Vitest (unit) + Playwright (e2e) |
 
-Production host: **`https://studio.parentledger.org`** (`APP_URL`). See [docs/DOMAIN_AND_AUTH.md](docs/DOMAIN_AND_AUTH.md) for DNS, cookies, callbacks, and trusted-host settings.
+Production URL: **`https://parentledger.org/studio`** (`APP_URL`, with `BASE_PATH=/studio`). See [docs/DOMAIN_AND_AUTH.md](docs/DOMAIN_AND_AUTH.md) for DNS/proxy, cookies, callbacks, and trusted-host settings.
 
 ## Private access & roles
 
@@ -32,6 +32,10 @@ Production host: **`https://studio.parentledger.org`** (`APP_URL`). See [docs/DO
 - HTTP-only secure cookies, session expiry, login rate limits, account lockout
 - Optional TOTP 2FA, password reset, session revocation, audit logging
 - Media and renders require authentication (or the render-worker token)
+
+## Google Veo (AI video)
+
+See [docs/VEO.md](docs/VEO.md). Generate Ad creates cinematic clips via Veo (or mock), then Remotion composites real ParentLedger screenshots, captions, voiceover, and CTA into a 1080×1920 MP4.
 
 ```
 Browser  →  Next.js API routes  →  Prisma / Storage / AI / TTS
@@ -145,8 +149,9 @@ See `.env.example`. Important values:
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection | local adstudio DB |
 | `AUTH_SECRET` | Auth.js secret (≥16 chars) | required |
-| `APP_URL` | Public app URL | `http://localhost:3000` (prod: `https://studio.parentledger.org`) |
+| `APP_URL` | Public app URL | `http://localhost:3000` (prod: `https://parentledger.org/studio`) |
 | `AUTH_URL` | Auth.js canonical URL | defaults to `APP_URL` |
+| `BASE_PATH` | Next.js path prefix | empty locally / `/studio` in prod |
 | `AUTH_COOKIE_DOMAIN` | Cookie domain | empty / `.parentledger.org` in prod |
 | `AUTH_SESSION_MAX_AGE_HOURS` | Session lifetime | `8` |
 | `INITIAL_OWNER_EMAIL` | Seed OWNER email | required for seed |

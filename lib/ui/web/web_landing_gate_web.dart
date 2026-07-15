@@ -28,5 +28,9 @@ void redirectToMarketingLanding() {
   if (path == '/landing') {
     return;
   }
+  // Reserved for ParentLedger Ad Studio (Next.js on Cloud Run via Firebase rewrite).
+  if (path == '/studio' || path.startsWith('/studio/')) {
+    return;
+  }
   html.window.location.href = '/landing';
 }
