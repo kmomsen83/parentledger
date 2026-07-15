@@ -32,7 +32,7 @@ export async function GET(
     const activeVoice = project.voiceovers.find((v: { isActive: boolean }) => v.isActive);
     const storage = getStorageProvider();
     const voiceoverUrl = activeVoice
-      ? await storage.getSignedUrl(activeVoice.storageKey)
+      ? await storage.createSignedDownloadUrl(activeVoice.objectPath || activeVoice.storageKey)
       : null;
 
     const selectedMedia =
@@ -50,10 +50,51 @@ export async function GET(
         project.selectedMediaIds.map(async (id) => {
           const asset = mediaById.get(id);
           if (!asset) return null;
-          return storage.getSignedUrl(asset.storageKey);
+          return storage.createSignedDownloadUrl(asset.objectPath || asset.storageKey);
         }),
       )
     ).filter((url): url is string => Boolean(url));
+
+    const sceneAssetIds = project.scenes
+      .map((s) => s.mediaAssetId)
+      .filter((id): id is string => Boolean(id));
+    const sceneAssets =
+      sceneAssetIds.length > 0
+        ? await prisma.mediaAsset.findMany({ where: { id: { in: sceneAssetIds } } })
+        : [];
+    const sceneAssetMap = new Map(sceneAssets.map((a) => [a.id, a]));
+
+    const dbScenes = await Promise.all(
+      project.scenes.map(async (s) => {
+        const asset = s.mediaAssetId ? sceneAssetMap.get(s.mediaAssetId) : null;
+        const url = asset
+          ? await storage.createSignedDownloadUrl(asset.objectPath || asset.storageKey)
+          : null;
+        const isVideo = asset?.mimeType?.startsWith("video/") ?? false;
+        const screenshotUrl =
+          !isVideo && url
+            ? url
+            : mediaUrls[s.orderIndex] || mediaUrls[0] || null;
+        return {
+          id: s.id,
+          type: s.type,
+          startFrame: s.startFrame,
+          durationFrames: s.durationFrames,
+          captionText: s.captionText,
+          headline: s.headline,
+          supportingText: s.supportingText,
+          disclaimer: s.disclaimer,
+          cta: s.cta,
+          deviceFrame: s.deviceFrame,
+          logoVisible: s.logoVisible,
+          animation: s.animation,
+          mediaUrl: s.deviceFrame ? screenshotUrl : screenshotUrl,
+          videoUrl: isVideo && !s.usePlaceholder ? url : null,
+          usePlaceholder: s.usePlaceholder,
+          playbackSpeed: s.playbackSpeed,
+        };
+      }),
+    );
 
     const composition = buildCompositionProps({
       title: project.title,
@@ -74,6 +115,7 @@ export async function GET(
       musicVolume: project.musicVolume,
       voiceoverUrl,
       mediaUrls,
+      dbScenes: dbScenes.length > 0 ? dbScenes : undefined,
     });
 
     return jsonOk({ project, composition, brand });

@@ -37,18 +37,36 @@ export const envSchema = z
     ELEVENLABS_API_KEY: z.string().optional().default(""),
     ELEVENLABS_VOICE_ID: z.string().default("21m00Tcm4TlvDq8ikWAM"),
     ELEVENLABS_MODEL_ID: z.string().default("eleven_multilingual_v2"),
-    STORAGE_PROVIDER: z.enum(["local", "supabase"]).default("local"),
+    /**
+     * local = ./storage (dev/test only). supabase = required in production.
+     * Omit to auto-select: local in development/test, supabase in production.
+     */
+    STORAGE_PROVIDER: z
+      .string()
+      .optional()
+      .transform((v) => {
+        const trimmed = (v ?? "").trim();
+        return trimmed.length ? trimmed : undefined;
+      })
+      .pipe(z.union([z.undefined(), z.enum(["local", "supabase"])])),
+    /** Prefer NEXT_PUBLIC_SUPABASE_URL; SUPABASE_URL kept for compatibility. */
+    NEXT_PUBLIC_SUPABASE_URL: z.string().optional().default(""),
     SUPABASE_URL: z.string().optional().default(""),
     /** New Supabase API keys (preferred). See @supabase/server. */
     SUPABASE_PUBLISHABLE_KEY: z.string().optional().default(""),
     SUPABASE_SECRET_KEY: z.string().optional().default(""),
     SUPABASE_JWKS_URL: z.string().optional().default(""),
-    /** @deprecated Prefer SUPABASE_SECRET_KEY (sb_secret_...). Kept for migration. */
+    /**
+     * Server-only. Never expose via NEXT_PUBLIC_*.
+     * Prefer this for storage; SUPABASE_SECRET_KEY also accepted.
+     */
     SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(""),
     SUPABASE_STORAGE_BUCKET: z.string().default("ad-studio-media"),
+    /** Local media root — only used when STORAGE_PROVIDER=local and NODE_ENV≠production. */
     LOCAL_MEDIA_DIRECTORY: z.string().default("./storage/media"),
     FFMPEG_PATH: z.string().default("ffmpeg"),
     FFPROBE_PATH: z.string().default("ffprobe"),
+    /** Legacy name; render worker uses os.tmpdir() in production. */
     RENDER_OUTPUT_DIRECTORY: z.string().default("./storage/renders"),
     MAX_UPLOAD_SIZE_MB: z.coerce.number().default(50),
     MOCK_AI: boolFromEnv.default(true),
@@ -152,13 +170,21 @@ export function getAuthUrl(): string {
   return env.AUTH_URL || env.APP_URL;
 }
 
-/** Prefer new secret key; fall back to legacy service_role for storage/admin. */
+/** Prefer NEXT_PUBLIC_SUPABASE_URL, then SUPABASE_URL. */
+export function getSupabaseUrl(): string {
+  const env = getEnv();
+  return (env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL || "").replace(/\/$/, "");
+}
+
+/**
+ * Server-only secret. Prefer SUPABASE_SERVICE_ROLE_KEY, then SUPABASE_SECRET_KEY.
+ * Never log or return this to the client.
+ */
 export function getSupabaseSecretKey(): string {
   const env = getEnv();
-  return env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "";
+  return env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY || "";
 }
 
 export function isSupabaseConfigured(): boolean {
-  const env = getEnv();
-  return Boolean(env.SUPABASE_URL && getSupabaseSecretKey());
+  return Boolean(getSupabaseUrl() && getSupabaseSecretKey());
 }

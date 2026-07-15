@@ -1,11 +1,12 @@
 import "dotenv/config";
 import path from "node:path";
+import os from "node:os";
 import fs from "node:fs/promises";
 import { PrismaClient } from "@prisma/client";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { buildCompositionProps } from "../src/lib/scene-builder";
-import { getRenderAssetUrl, getStorageProvider } from "../src/lib/storage";
+import { getRenderAssetUrl, getStorageProvider, storagePaths } from "../src/lib/storage";
 
 const prisma = new PrismaClient();
 const POLL_MS = 2000;
@@ -23,6 +24,10 @@ async function processJob(jobId: string) {
   });
   if (!job) return;
 
+  // Temporary working space only — never persist under /app/storage or cwd/storage.
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "adstudio-render-"));
+  let outputPath: string | null = null;
+
   try {
     await prisma.renderJob.update({
       where: { id: job.id },
@@ -32,7 +37,8 @@ async function processJob(jobId: string) {
     const brand = await prisma.brandSettings.findUnique({ where: { userId: job.userId } });
     const storage = getStorageProvider();
     const voice = job.project.voiceovers[0];
-    const voiceoverUrl = voice ? await getRenderAssetUrl(voice.storageKey) : null;
+    const voiceKey = voice?.objectPath || voice?.storageKey;
+    const voiceoverUrl = voiceKey ? await getRenderAssetUrl(voiceKey) : null;
 
     const selectedMediaIds = job.project.selectedMediaIds ?? [];
     const selectedMedia =
@@ -51,7 +57,7 @@ async function processJob(jobId: string) {
         selectedMediaIds.map(async (id) => {
           const asset = mediaById.get(id);
           if (!asset) return null;
-          return getRenderAssetUrl(asset.storageKey);
+          return getRenderAssetUrl(asset.objectPath || asset.storageKey);
         }),
       )
     ).filter((url): url is string => Boolean(url));
@@ -94,10 +100,8 @@ async function processJob(jobId: string) {
       inputProps: props,
     });
 
-    const outDir = path.resolve(process.cwd(), process.env.RENDER_OUTPUT_DIRECTORY || "./storage/renders");
-    await fs.mkdir(outDir, { recursive: true });
     const filename = `${job.projectId}-${job.id}.mp4`;
-    const outputPath = path.join(outDir, filename);
+    outputPath = path.join(tmpDir, filename);
 
     await renderMedia({
       composition,
@@ -119,22 +123,32 @@ async function processJob(jobId: string) {
     });
 
     const file = await fs.readFile(outputPath);
-    const storageKey = `${job.userId}/renders/${filename}`;
-    await storage.putObject(storageKey, file, "video/mp4");
+    const storageKey = storagePaths.render(job.userId, job.projectId, job.id);
+    const uploaded = await storage.uploadFile(storageKey, file, "video/mp4");
 
     await prisma.renderOutput.upsert({
       where: { renderJobId: job.id },
       create: {
         renderJobId: job.id,
-        storageKey,
+        storageKey: uploaded.objectPath,
+        objectPath: uploaded.objectPath,
+        storageProvider: uploaded.storageProvider === "supabase" ? "SUPABASE" : "LOCAL",
+        bucketName: uploaded.bucketName,
         fileSize: file.length,
+        sizeBytes: file.length,
         durationMs: job.project.durationSeconds * 1000,
+        durationSeconds: job.project.durationSeconds,
         mimeType: "video/mp4",
       },
       update: {
-        storageKey,
+        storageKey: uploaded.objectPath,
+        objectPath: uploaded.objectPath,
+        storageProvider: uploaded.storageProvider === "supabase" ? "SUPABASE" : "LOCAL",
+        bucketName: uploaded.bucketName,
         fileSize: file.length,
+        sizeBytes: file.length,
         durationMs: job.project.durationSeconds * 1000,
+        durationSeconds: job.project.durationSeconds,
       },
     });
 
@@ -167,6 +181,8 @@ async function processJob(jobId: string) {
       where: { id: (await prisma.renderJob.findUnique({ where: { id: jobId } }))!.projectId },
       data: { status: "FAILED" },
     });
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

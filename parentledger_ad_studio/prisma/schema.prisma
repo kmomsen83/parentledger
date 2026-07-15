@@ -88,6 +88,38 @@ enum SceneType {
   TESTIMONIAL_STYLE
   DISCLAIMER
   CTA
+  AI_BROLL
+}
+
+enum VideoStyle {
+  DOCUMENTARY
+  TIKTOK_CREATOR
+  UGC
+  CINEMATIC
+  LIFESTYLE
+  REAL_PARENT
+  MINIMALIST
+  MODERN
+  EDUCATIONAL
+}
+
+enum VideoGenerationStatus {
+  QUEUED
+  GENERATING
+  RENDERING_AI_VIDEO
+  DOWNLOADING
+  PROCESSING
+  READY
+  FAILED
+  CANCELED
+}
+
+enum VideoGenerationProviderName {
+  GOOGLE_VEO
+  MOCK
+  RUNWAY
+  PIKA
+  LUMA
 }
 
 enum MediaCategory {
@@ -175,6 +207,7 @@ model User {
   sessions            AuthSession[]
   passwordResetTokens PasswordResetToken[]
   invitationsSent     UserInvitation[]     @relation("InvitedBy")
+  videoGenerations    VideoGenerationJob[]
 
   @@index([role])
   @@index([active])
@@ -272,26 +305,30 @@ model FeatureFlag {
 }
 
 model MediaAsset {
-  id            String        @id @default(cuid())
-  userId        String
-  filename      String
-  originalName  String
-  mimeType      String
-  extension     String
-  sizeBytes     Int
-  width         Int?
-  height        Int?
-  durationMs    Int?
-  storageKey    String
-  thumbnailKey  String?
-  category      MediaCategory @default(OTHER)
-  isBrandAsset  Boolean       @default(false)
-  isFavorite    Boolean       @default(false)
-  redacted      Boolean       @default(false)
-  description   String?
-  deletedAt     DateTime?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id              String          @id @default(cuid())
+  userId          String
+  filename        String
+  originalName    String
+  mimeType        String
+  extension       String
+  sizeBytes       Int
+  width           Int?
+  height          Int?
+  durationMs      Int?
+  durationSeconds Float?
+  storageKey      String
+  objectPath      String?
+  storageProvider StorageProvider @default(LOCAL)
+  bucketName      String?
+  thumbnailKey    String?
+  category        MediaCategory   @default(OTHER)
+  isBrandAsset    Boolean         @default(false)
+  isFavorite      Boolean         @default(false)
+  redacted        Boolean         @default(false)
+  description     String?
+  deletedAt       DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   tags   MediaTag[]
@@ -300,6 +337,7 @@ model MediaAsset {
   @@index([userId, category])
   @@index([userId, deletedAt])
   @@index([isBrandAsset])
+  @@index([objectPath])
 }
 
 model MediaTag {
@@ -342,9 +380,11 @@ model AdProject {
   musicVolume     Float          @default(0.15)
   thumbnailKey    String?
   selectedConceptId String?
-  deletedAt       DateTime?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  videoStyle        VideoStyle     @default(REAL_PARENT)
+  useAiVideo        Boolean        @default(true)
+  deletedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
   user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   concepts          AdConcept[]
@@ -354,6 +394,7 @@ model AdProject {
   captionSegments   CaptionSegment[]
   renderJobs        RenderJob[]
   publishingRecords PublishingRecord[]
+  videoGenerations  VideoGenerationJob[]
 
   @@index([userId, status])
   @@index([userId, deletedAt])
@@ -409,8 +450,10 @@ model Scene {
   projectId       String
   orderIndex      Int
   type            SceneType
+  purpose         String?
   startFrame      Int            @default(0)
   durationFrames  Int            @default(90)
+  durationSeconds Float?
   mediaAssetId    String?
   cropSettings    Json?
   background      String?
@@ -424,30 +467,97 @@ model Scene {
   logoVisible     Boolean        @default(true)
   disclaimer      String?
   cta             String?
+  // AI video (Veo) fields
+  aiPrompt        String?
+  aiNegativePrompt String?
+  aiStyleHints    Json?
+  playbackSpeed   Float          @default(1.0)
+  trimStartMs     Int            @default(0)
+  trimEndMs       Int?
+  freezeFrame     Boolean        @default(false)
+  usePlaceholder  Boolean        @default(false)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
   project    AdProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  videoGenerations VideoGenerationJob[]
 
   @@index([projectId, orderIndex])
 }
 
+model VideoGenerationJob {
+  id              String                      @id @default(cuid())
+  projectId       String
+  sceneId         String?
+  userId          String
+  provider        VideoGenerationProviderName @default(MOCK)
+  status          VideoGenerationStatus       @default(QUEUED)
+  progress        Float                       @default(0)
+  prompt          String
+  negativePrompt  String?
+  durationSeconds Float
+  aspectRatio     String                      @default("9:16")
+  resolution      String                      @default("1080x1920")
+  providerRequestId String?
+  providerModel   String?
+  seed            String?
+  estimatedCostUsd Float?
+  actualCostUsd   Float?
+  errorMessage    String?
+  retryCount      Int                         @default(0)
+  storageKey      String?
+  objectPath      String?
+  storageProvider StorageProvider?
+  bucketName      String?
+  mediaAssetId    String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  canceledAt      DateTime?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scene   Scene?    @relation(fields: [sceneId], references: [id], onDelete: SetNull)
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+  @@index([sceneId])
+  @@index([userId, createdAt])
+  @@index([providerRequestId])
+}
+
+model VeoUsageMonth {
+  id            String   @id @default(cuid())
+  yearMonth     String   @unique
+  clipCount     Int      @default(0)
+  totalSeconds  Float    @default(0)
+  estimatedCostUsd Float @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
 model Voiceover {
-  id           String   @id @default(cuid())
-  projectId    String
-  userId       String
-  version      Int      @default(1)
-  text         String
-  voiceId      String
-  modelId      String
-  storageKey   String
-  durationMs   Int
-  estimatedCost Float?
-  isActive     Boolean  @default(true)
-  mock         Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String          @id @default(cuid())
+  projectId       String
+  userId          String
+  version         Int             @default(1)
+  text            String
+  voiceId         String
+  modelId         String
+  storageKey      String
+  objectPath      String?
+  storageProvider StorageProvider @default(LOCAL)
+  bucketName      String?
+  durationMs      Int
+  durationSeconds Float?
+  mimeType        String          @default("audio/mpeg")
+  sizeBytes       Int?
+  estimatedCost   Float?
+  isActive        Boolean         @default(true)
+  mock            Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   project AdProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -496,14 +606,19 @@ model RenderJob {
 }
 
 model RenderOutput {
-  id         String   @id @default(cuid())
-  renderJobId String  @unique
-  storageKey String
-  fileSize   Int?
-  durationMs Int?
-  mimeType   String   @default("video/mp4")
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id              String          @id @default(cuid())
+  renderJobId     String          @unique
+  storageKey      String
+  objectPath      String?
+  storageProvider StorageProvider @default(LOCAL)
+  bucketName      String?
+  fileSize        Int?
+  sizeBytes       Int?
+  durationMs      Int?
+  durationSeconds Float?
+  mimeType        String          @default("video/mp4")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   renderJob RenderJob @relation(fields: [renderJobId], references: [id], onDelete: Cascade)
 }

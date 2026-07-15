@@ -214,12 +214,37 @@ async function main() {
     });
   }
 
-  // Placeholder fictional media assets (SVG brand mark stored locally)
-  const mediaRoot = path.resolve(process.cwd(), process.env.LOCAL_MEDIA_DIRECTORY || "./storage/media");
-  await fs.mkdir(path.join(mediaRoot, user.id), { recursive: true });
+  // Placeholder fictional media assets (SVG brand mark)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" rx="96" fill="#1B4F72"/><text x="50%" y="54%" text-anchor="middle" fill="white" font-size="72" font-family="Arial">PL</text></svg>`;
-  const logoKey = `${user.id}/seed-logo.svg`;
-  await fs.writeFile(path.join(mediaRoot, logoKey), svg);
+  const logoKey = `users/${user.id}/uploads/seed-logo.svg`;
+  let objectPath = logoKey;
+  let storageProvider: "LOCAL" | "SUPABASE" = "LOCAL";
+  let bucketName: string | null = "local";
+
+  if (process.env.NODE_ENV !== "production") {
+    // Local seed only — never mkdir /app/storage in production.
+    const mediaRoot = path.resolve(
+      process.cwd(),
+      process.env.LOCAL_MEDIA_DIRECTORY || "./storage/media",
+    );
+    await fs.mkdir(path.join(mediaRoot, path.dirname(logoKey)), { recursive: true });
+    await fs.writeFile(path.join(mediaRoot, logoKey), svg);
+  } else if (
+    process.env.STORAGE_PROVIDER === "supabase" ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY
+  ) {
+    const { getStorageProvider } = await import("../src/lib/storage");
+    const storage = getStorageProvider();
+    const uploaded = await storage.uploadFile(
+      logoKey,
+      Buffer.from(svg),
+      "image/svg+xml",
+    );
+    objectPath = uploaded.objectPath;
+    storageProvider = uploaded.storageProvider === "supabase" ? "SUPABASE" : "LOCAL";
+    bucketName = uploaded.bucketName;
+  }
 
   const existingLogo = await prisma.mediaAsset.findFirst({
     where: { userId: user.id, originalName: "parentledger-logo.svg" },
@@ -233,7 +258,10 @@ async function main() {
         mimeType: "image/svg+xml",
         extension: ".svg",
         sizeBytes: Buffer.byteLength(svg),
-        storageKey: logoKey,
+        storageKey: objectPath,
+        objectPath,
+        storageProvider,
+        bucketName,
         category: "LOGOS",
         isBrandAsset: true,
         redacted: true,

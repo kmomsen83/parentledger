@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
     if (!output) throw new AppError("No completed render found", 404);
 
     const storage = getStorageProvider();
-    const video = await storage.getObject(output.storageKey);
+    const video = await storage.downloadFile(output.objectPath || output.storageKey);
 
     const pass = new PassThrough();
     const archive = new ZipArchive({ zlib: { level: 9 } });

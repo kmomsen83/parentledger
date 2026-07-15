@@ -29,13 +29,20 @@ export async function GET(req: NextRequest) {
       }
 
       const asset = await prisma.mediaAsset.findFirst({
-        where: { deletedAt: null, OR: [{ storageKey: key }, { thumbnailKey: key }] },
+        where: {
+          deletedAt: null,
+          OR: [
+            { storageKey: key },
+            { objectPath: key },
+            { thumbnailKey: key },
+          ],
+        },
       });
       const render = await prisma.renderOutput.findFirst({
-        where: { storageKey: key },
+        where: { OR: [{ storageKey: key }, { objectPath: key }] },
       });
       const voice = await prisma.voiceover.findFirst({
-        where: { storageKey: key },
+        where: { OR: [{ storageKey: key }, { objectPath: key }] },
       });
       if (!asset && !render && !voice) {
         throw new AppError("Forbidden", 403);
@@ -43,7 +50,7 @@ export async function GET(req: NextRequest) {
     }
 
     const storage = getStorageProvider();
-    const data = await storage.getObject(key);
+    const data = await storage.downloadFile(key);
     const ext = key.toLowerCase();
     const type = ext.endsWith(".png")
       ? "image/png"

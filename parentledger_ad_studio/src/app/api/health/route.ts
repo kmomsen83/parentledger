@@ -1,10 +1,9 @@
 import { jsonError, jsonOk } from "@/lib/api";
 import { prisma } from "@/lib/db";
-import { shouldMockAI, shouldMockTTS, getEnv } from "@/lib/env";
+import { shouldMockAI, shouldMockTTS, shouldMockVeo, getEnv } from "@/lib/env";
 import { checkFfmpegAvailable, checkFfprobeAvailable } from "@/lib/media/ffmpeg";
 import { requireSessionUser } from "@/lib/session";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { checkStorageHealth } from "@/lib/storage";
 
 export async function GET() {
   try {
@@ -19,18 +18,12 @@ export async function GET() {
       database = false;
     }
 
-    let storage = false;
-    try {
-      await fs.mkdir(path.resolve(process.cwd(), env.LOCAL_MEDIA_DIRECTORY), { recursive: true });
-      storage = true;
-    } catch {
-      storage = false;
-    }
-
+    const storageHealth = await checkStorageHealth();
     const ffmpeg = await checkFfmpegAvailable();
     const ffprobe = await checkFfprobeAvailable();
     const mockAI = shouldMockAI();
     const mockTTS = shouldMockTTS();
+    const mockVeo = shouldMockVeo();
 
     return jsonOk({
       providers: {
@@ -42,7 +35,20 @@ export async function GET() {
           ok: mockTTS || Boolean(env.ELEVENLABS_API_KEY),
           mode: mockTTS ? "mock" : "live",
         },
-        storage: { ok: storage, mode: env.STORAGE_PROVIDER },
+        veo: {
+          ok: true,
+          mode: mockVeo ? "mock" : "live",
+          model: env.GOOGLE_VEO_MODEL,
+          enabled: env.ENABLE_VEO,
+        },
+        storage: {
+          ok: storageHealth.ok,
+          mode: storageHealth.mode,
+          bucketName: storageHealth.bucketName,
+          code: storageHealth.code,
+          message: storageHealth.message,
+          probed: storageHealth.probed,
+        },
         remotion: { ok: true, mode: "installed" },
         ffmpeg: { ok: ffmpeg, mode: ffmpeg ? "available" : "missing" },
         ffprobe: { ok: ffprobe, mode: ffprobe ? "available" : "missing" },

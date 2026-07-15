@@ -4,10 +4,11 @@ import { jsonError, jsonOk, AppError, rateLimit } from "@/lib/api";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { getTTSProvider } from "@/lib/tts";
-import { getStorageProvider, buildStorageKey } from "@/lib/storage";
+import { getStorageProvider, storagePaths } from "@/lib/storage";
 import { requirePermission, requireSessionUser } from "@/lib/session";
 import { getOrgBrandSettings } from "@/lib/brand";
 import { segmentCaptions } from "@/lib/duration";
+import { randomUUID } from "node:crypto";
 
 const schema = z.object({
   projectId: z.string(),
@@ -49,8 +50,13 @@ export async function POST(req: NextRequest) {
     });
 
     const storage = getStorageProvider();
-    const storageKey = buildStorageKey(user.id, `voiceover-${project.id}-v${project.voiceovers.length + 1}.mp3`);
-    await storage.putObject(storageKey, result.audioBuffer, result.contentType);
+    const voiceoverId = randomUUID();
+    const storageKey = storagePaths.voiceover(user.id, project.id, voiceoverId);
+    const uploaded = await storage.uploadFile(
+      storageKey,
+      result.audioBuffer,
+      result.contentType,
+    );
 
     await prisma.voiceover.updateMany({
       where: { projectId: project.id },
@@ -59,14 +65,21 @@ export async function POST(req: NextRequest) {
 
     const voiceover = await prisma.voiceover.create({
       data: {
+        id: voiceoverId,
         projectId: project.id,
         userId: user.id,
         version: project.voiceovers.length + 1,
         text: body.text,
         voiceId,
         modelId,
-        storageKey,
+        storageKey: uploaded.objectPath,
+        objectPath: uploaded.objectPath,
+        storageProvider: uploaded.storageProvider === "supabase" ? "SUPABASE" : "LOCAL",
+        bucketName: uploaded.bucketName,
         durationMs: result.durationMs,
+        durationSeconds: result.durationMs / 1000,
+        mimeType: result.contentType,
+        sizeBytes: result.audioBuffer.byteLength,
         estimatedCost: result.estimatedCost,
         isActive: true,
         mock: result.mock,
@@ -111,7 +124,7 @@ export async function POST(req: NextRequest) {
     return jsonOk({
       voiceover: {
         ...voiceover,
-        url: await storage.getSignedUrl(storageKey),
+        url: await storage.createSignedDownloadUrl(uploaded.objectPath),
       },
       captions,
     });

@@ -3,10 +3,10 @@ import sharp from "sharp";
 import { z } from "zod";
 import { jsonError, jsonOk, rateLimit, AppError } from "@/lib/api";
 import { prisma } from "@/lib/db";
-import { getEnv } from "@/lib/env";
 import { validateUpload } from "@/lib/media/validation";
-import { buildStorageKey, createThumbnail, getStorageProvider } from "@/lib/storage";
+import { createThumbnail, getStorageProvider, storagePaths } from "@/lib/storage";
 import { requirePermission } from "@/lib/session";
+import { randomUUID } from "node:crypto";
 
 const metaSchema = z.object({
   category: z
@@ -62,9 +62,9 @@ export async function GET(req: NextRequest) {
     const withUrls = await Promise.all(
       assets.map(async (asset) => ({
         ...asset,
-        url: await storage.getSignedUrl(asset.storageKey),
+        url: await storage.createSignedDownloadUrl(asset.objectPath || asset.storageKey),
         thumbnailUrl: asset.thumbnailKey
-          ? await storage.getSignedUrl(asset.thumbnailKey)
+          ? await storage.createSignedDownloadUrl(asset.thumbnailKey)
           : null,
       })),
     );
@@ -109,18 +109,19 @@ export async function POST(req: NextRequest) {
     let height: number | undefined;
     let thumbnailKey: string | undefined;
     const storage = getStorageProvider();
-    const storageKey = buildStorageKey(user.id, file.name);
+    const assetId = randomUUID();
+    const storageKey = storagePaths.upload(user.id, null, assetId, file.name);
 
     if (file.type.startsWith("image/") && file.type !== "image/svg+xml") {
       const metaImg = await sharp(buffer).metadata();
       width = metaImg.width;
       height = metaImg.height;
       const thumb = await createThumbnail(buffer);
-      thumbnailKey = `${storageKey}.thumb.png`;
-      await storage.putObject(thumbnailKey, thumb, "image/png");
+      thumbnailKey = storagePaths.thumbnail(storageKey);
+      await storage.uploadFile(thumbnailKey, thumb, "image/png");
     }
 
-    await storage.putObject(storageKey, buffer, file.type);
+    const uploaded = await storage.uploadFile(storageKey, buffer, file.type);
     const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "";
 
     const asset = await prisma.mediaAsset.create({
@@ -133,7 +134,10 @@ export async function POST(req: NextRequest) {
         sizeBytes: buffer.length,
         width,
         height,
-        storageKey,
+        storageKey: uploaded.objectPath,
+        objectPath: uploaded.objectPath,
+        storageProvider: uploaded.storageProvider === "supabase" ? "SUPABASE" : "LOCAL",
+        bucketName: uploaded.bucketName,
         thumbnailKey,
         category: meta.category,
         isBrandAsset: meta.isBrandAsset,
@@ -165,7 +169,7 @@ export async function POST(req: NextRequest) {
     return jsonOk({
       asset: {
         ...asset,
-        url: await storage.getSignedUrl(asset.storageKey),
+        url: await storage.createSignedDownloadUrl(asset.objectPath || asset.storageKey),
       },
     });
   } catch (error) {
@@ -195,6 +199,3 @@ export async function DELETE(req: NextRequest) {
     return jsonError(error);
   }
 }
-
-// silence unused
-void getEnv;
