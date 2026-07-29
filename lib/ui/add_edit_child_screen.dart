@@ -32,6 +32,12 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
   final schoolController = TextEditingController();
   final gradeController = TextEditingController();
   final activitiesController = TextEditingController();
+  final allergiesController = TextEditingController();
+  final medicationsController = TextEditingController();
+  final pediatricianController = TextEditingController();
+  final insuranceController = TextEditingController();
+  final emergencyController = TextEditingController();
+  final schoolContactController = TextEditingController();
 
   DateTime? dob;
   String gender = 'Male';
@@ -50,6 +56,12 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
       schoolController.text = c.school?.trim() ?? '';
       gradeController.text = c.grade?.trim() ?? '';
       activitiesController.text = c.activities?.trim() ?? '';
+      allergiesController.text = c.allergies?.trim() ?? '';
+      medicationsController.text = c.medications?.trim() ?? '';
+      pediatricianController.text = c.pediatrician?.trim() ?? '';
+      insuranceController.text = c.insuranceInfo?.trim() ?? '';
+      emergencyController.text = c.emergencyContacts?.trim() ?? '';
+      schoolContactController.text = c.schoolContact?.trim() ?? '';
       dob = c.dob;
       gender = c.gender;
     }
@@ -62,6 +74,12 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
     schoolController.dispose();
     gradeController.dispose();
     activitiesController.dispose();
+    allergiesController.dispose();
+    medicationsController.dispose();
+    pediatricianController.dispose();
+    insuranceController.dispose();
+    emergencyController.dispose();
+    schoolContactController.dispose();
     super.dispose();
   }
 
@@ -242,6 +260,12 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
     final grade = gradeController.text.trim();
     final activities = activitiesController.text.trim();
     final medicalNotes = notesController.text.trim();
+    final allergies = allergiesController.text.trim();
+    final medications = medicationsController.text.trim();
+    final pediatrician = pediatricianController.text.trim();
+    final insuranceInfo = insuranceController.text.trim();
+    final emergencyContacts = emergencyController.text.trim();
+    final schoolContact = schoolContactController.text.trim();
 
     try {
       if (widget.isEditing) {
@@ -255,6 +279,12 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
           grade: grade,
           activities: activities,
           medicalNotes: medicalNotes,
+          allergies: allergies,
+          medications: medications,
+          pediatrician: pediatrician,
+          insuranceInfo: insuranceInfo,
+          emergencyContacts: emergencyContacts,
+          schoolContact: schoolContact,
         );
       } else {
         await ChildService.createChild(
@@ -266,6 +296,12 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
           school: school,
           grade: grade,
           activities: activities,
+          allergies: allergies,
+          medications: medications,
+          pediatrician: pediatrician,
+          insuranceInfo: insuranceInfo,
+          emergencyContacts: emergencyContacts,
+          schoolContact: schoolContact,
         );
       }
     } on DuplicateChildNameException {
@@ -465,6 +501,40 @@ class _AddEditChildScreenState extends State<AddEditChildScreen> {
                     controller: notesController,
                     hint: 'Medical notes (optional)',
                     maxLines: 3,
+                  ),
+                  const SizedBox(height: 16),
+                  _inputField(
+                    controller: allergiesController,
+                    hint: 'Allergies (optional)',
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 16),
+                  _inputField(
+                    controller: medicationsController,
+                    hint: 'Medications (optional)',
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 16),
+                  _inputField(
+                    controller: pediatricianController,
+                    hint: 'Pediatrician / doctor (optional)',
+                  ),
+                  const SizedBox(height: 16),
+                  _inputField(
+                    controller: insuranceController,
+                    hint: 'Insurance info (optional)',
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 16),
+                  _inputField(
+                    controller: emergencyController,
+                    hint: 'Emergency contacts (optional)',
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 16),
+                  _inputField(
+                    controller: schoolContactController,
+                    hint: 'School contact (optional)',
                   ),
                   const SizedBox(height: 40),
                   GestureDetector(

@@ -12,6 +12,7 @@ import 'case_document_service.dart';
 import 'case_event_service.dart';
 import 'case_messaging_service.dart';
 import 'attorney_pdf_branding_service.dart';
+import 'case_court_caption_service.dart';
 import 'legal_case_report_pdf_service.dart';
 import 'timeline_actor_resolver.dart';
 
@@ -22,7 +23,7 @@ class AttorneyCaseBundlePdfService {
 
   static final _dateTimeFmt = DateFormat("MMMM d, yyyy · h:mm a");
   static final _isoFmt = DateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
-  static const double _marginPt = 18;
+  static const double _marginPt = 54;
 
   static Future<Uint8List> buildPdfBytes(String caseId) async {
     await _ensureCaseEvents(caseId);
@@ -31,7 +32,9 @@ class AttorneyCaseBundlePdfService {
 
     final db = FirebaseFirestore.instance;
     final caseSnap = await db.collection('cases').doc(caseId).get();
-    final memberIds = List<String>.from(caseSnap.data()?['memberIds'] ?? []);
+    final caseData = caseSnap.data();
+    final caption = CaseCourtCaption.fromMap(caseData);
+    final memberIds = List<String>.from(caseData?['memberIds'] ?? []);
     final actors = await TimelineActor.loadMany(memberIds);
 
     final partyLineStr = _partiesLine(memberIds, actors);
@@ -118,22 +121,16 @@ class AttorneyCaseBundlePdfService {
               caseId: caseId,
               generatedAt: generatedAt,
               partiesLine: partyLineStr,
+              caption: caption,
             ),
             if (brand != null) ...[
               pw.SizedBox(height: 8),
               AttorneyPdfBrandingService.buildLetterhead(brand),
             ],
             pw.SizedBox(height: 6),
-            pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.red700, width: 0.6),
-                color: PdfColors.grey200,
-              ),
-              child: pw.Text(
-                'COUNSEL CASE BUNDLE — WATERMARKED — Informational record only; not legal advice.',
-                style: pw.TextStyle(fontSize: 8, color: PdfColors.red900),
-              ),
+            pw.Text(
+              'Counsel case bundle — informational record only; not legal advice.',
+              style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
             ),
             pw.SizedBox(height: 8),
           ],
@@ -163,8 +160,8 @@ class AttorneyCaseBundlePdfService {
           _pdfSectionTitle('2. Primary message log (verbatim)'),
           pw.SizedBox(height: 6),
           pw.Text(
-            'Exact message text and timestamps as stored in Firestore (primary conversation). '
-            'Sender IDs are cryptographic user identifiers; display names are shown when resolved.',
+            'Exact message text and timestamps from the primary co-parent conversation, '
+            'as recorded in ParentLedger.',
             style: _smallMeta(),
           ),
           pw.SizedBox(height: 10),
@@ -199,7 +196,7 @@ class AttorneyCaseBundlePdfService {
           _pdfSectionTitle('5. Case ledger / timeline events'),
           pw.SizedBox(height: 6),
           pw.Text(
-            'Chronological entries from the tamper-resistant case event ledger (case_events).',
+            'Chronological entries from the tamper-resistant case event ledger.',
             style: _smallMeta(),
           ),
           pw.SizedBox(height: 10),
@@ -225,8 +222,8 @@ class AttorneyCaseBundlePdfService {
     if (memberIds.isEmpty) return 'Parties: not specified';
     final a = actors[memberIds.first]?.fullName ?? memberIds.first;
     final b = memberIds.length > 1
-        ? (actors[memberIds[1]]?.fullName ?? memberIds[1])
-        : '—';
+        ? (actors[memberIds[1]]?.fullName ?? 'Parent B')
+        : 'Parent B';
     return '$a vs $b';
   }
 
@@ -274,7 +271,7 @@ class AttorneyCaseBundlePdfService {
       final flag = m['legalFlag']?.toString();
       final name = sid.isEmpty
           ? 'Unknown'
-          : (senderActors[sid]?.fullName ?? sid);
+          : (senderActors[sid]?.fullName ?? 'Participant');
       out.add(
         pw.Container(
           margin: const pw.EdgeInsets.only(bottom: 10),
@@ -289,11 +286,15 @@ class AttorneyCaseBundlePdfService {
                 _dateTimeFmt.format(dt),
                 style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
               ),
-              pw.Text('Record time (UTC ISO): $iso',
-                  style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
-              pw.Text('Message ID: $id', style: const pw.TextStyle(fontSize: 8)),
-              pw.Text('Sender UID: $sid', style: const pw.TextStyle(fontSize: 8)),
-              pw.Text('Sender (resolved): $name', style: const pw.TextStyle(fontSize: 8)),
+              if (iso.isNotEmpty)
+                pw.Text('Record time (UTC): $iso',
+                    style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+              if (id.isNotEmpty)
+                pw.Text('Exhibit ref: $id', style: const pw.TextStyle(fontSize: 8)),
+              pw.Text(
+                'From: $name',
+                style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+              ),
               if (flag != null && flag.isNotEmpty)
                 pw.Text('Legal flag: $flag',
                     style: pw.TextStyle(fontSize: 8, color: PdfColors.red900)),
@@ -344,12 +345,11 @@ class AttorneyCaseBundlePdfService {
             children: [
               pw.Text(_dateTimeFmt.format(dt),
                   style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
-              pw.Text('Timeline doc: ${d.id}', style: const pw.TextStyle(fontSize: 8)),
-              pw.Text('Type: $type', style: const pw.TextStyle(fontSize: 9)),
               pw.Text(
-                meta.isEmpty ? '(no metadata)' : meta.toString(),
-                style: const pw.TextStyle(fontSize: 8.5),
+                'Type: ${type.replaceAll('_', ' ')}',
+                style: const pw.TextStyle(fontSize: 9),
               ),
+              ..._safeMetaBullets(meta),
             ],
           ),
         ),
@@ -379,7 +379,7 @@ class AttorneyCaseBundlePdfService {
       final body = (m['text'] ?? '').toString();
       final name = sid.isEmpty
           ? 'Unknown'
-          : (senderActors[sid]?.fullName ?? sid);
+          : (senderActors[sid]?.fullName ?? 'Participant');
       out.add(
         pw.Padding(
           padding: const pw.EdgeInsets.only(bottom: 8),
@@ -389,7 +389,7 @@ class AttorneyCaseBundlePdfService {
               pw.Text(_dateTimeFmt.format(dt),
                   style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
               pw.Text('Flag: $flag', style: pw.TextStyle(fontSize: 9, color: PdfColors.red900)),
-              pw.Text('Sender: $name ($sid)', style: const pw.TextStyle(fontSize: 8)),
+              pw.Text('Sender: $name', style: const pw.TextStyle(fontSize: 8)),
               pw.Text(body, style: const pw.TextStyle(fontSize: 9)),
             ],
           ),
@@ -444,7 +444,8 @@ class AttorneyCaseBundlePdfService {
             return catRaw.isEmpty ? '—' : catRaw;
           }();
           final uid = (m['uploadedBy'] ?? '').toString();
-          final uname = uid.isEmpty ? '—' : (uploaders[uid]?.fullName ?? uid);
+          final uname =
+              uid.isEmpty ? '-' : (uploaders[uid]?.fullName ?? 'Participant');
           return pw.TableRow(
             children: [
               pw.Padding(
@@ -471,6 +472,39 @@ class AttorneyCaseBundlePdfService {
     );
   }
 
+  static List<pw.Widget> _safeMetaBullets(Map<String, dynamic> meta) {
+    final lines = <pw.Widget>[];
+    for (final e in meta.entries) {
+      final k = e.key.toLowerCase();
+      if (k.contains('token') ||
+          k.contains('uid') ||
+          k.contains('firestore') ||
+          k.contains('firebase') ||
+          k == 'kind' ||
+          k == 'inviteid' ||
+          k.contains('path') ||
+          k.contains('secret')) {
+        continue;
+      }
+      final s = e.value?.toString().trim() ?? '';
+      if (s.isEmpty) continue;
+      final lower = s.toLowerCase();
+      if (lower.contains('firestore') ||
+          lower.contains('firebase') ||
+          RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-').hasMatch(lower)) {
+        continue;
+      }
+      lines.add(
+        pw.Text(
+          '${e.key}: $s',
+          style: const pw.TextStyle(fontSize: 8.5),
+        ),
+      );
+      if (lines.length >= 4) break;
+    }
+    return lines;
+  }
+
   static List<pw.Widget> _caseEventBlocks(
     List<CaseEvent> events,
     Map<String, TimelineActor> actors,
@@ -478,7 +512,7 @@ class AttorneyCaseBundlePdfService {
     if (events.isEmpty) {
       return [
         pw.Text(
-          'No case_events ledger rows returned.',
+          'No ledger events returned for this matter.',
           style: pw.TextStyle(fontSize: 10, fontStyle: pw.FontStyle.italic),
         ),
       ];
@@ -486,8 +520,10 @@ class AttorneyCaseBundlePdfService {
     final out = <pw.Widget>[];
     for (final e in events) {
       final who = e.actorId.isEmpty
-          ? '—'
-          : (actors[e.actorId]?.fullName ?? e.actorId);
+          ? 'System'
+          : (actors[e.actorId]?.fullName ?? 'Participant');
+      final typeLabel = e.type.replaceAll('_', ' ');
+      final isInvite = e.type.toLowerCase().startsWith('invite');
       out.add(
         pw.Padding(
           padding: const pw.EdgeInsets.only(bottom: 8),
@@ -498,10 +534,15 @@ class AttorneyCaseBundlePdfService {
                 _dateTimeFmt.format(e.timestamp.toLocal()),
                 style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
               ),
-              pw.Text('Type: ${e.type}', style: const pw.TextStyle(fontSize: 9)),
-              pw.Text('Title: ${e.title}', style: const pw.TextStyle(fontSize: 9)),
+              pw.Text('Type: $typeLabel', style: const pw.TextStyle(fontSize: 9)),
+              if (e.title.isNotEmpty)
+                pw.Text('Title: ${e.title}', style: const pw.TextStyle(fontSize: 9)),
               pw.Text(
-                e.description.isNotEmpty ? e.description : '(no description)',
+                e.description.isNotEmpty
+                    ? e.description
+                    : (isInvite
+                        ? 'Co-parent invitation activity recorded.'
+                        : 'Event recorded in the case history.'),
                 style: const pw.TextStyle(fontSize: 8.5),
               ),
               pw.Text('Actor: $who', style: const pw.TextStyle(fontSize: 8)),

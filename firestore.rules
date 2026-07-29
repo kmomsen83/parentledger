@@ -33,6 +33,8 @@ service cloud.firestore {
 
     /// Read another party's `/users/{peerId}` for display names, avatars, and attorney client directory.
     /// Requires a shared matter (participant or linked counsel) via their caseId **or** your own case roster.
+    /// Also allows counsel when the peer is an explicit `cases/{caseId}/members/{peerId}` row on a
+    /// matter the attorney is linked to (covers parents whose `users.caseId` is stale/empty).
     function canReadUserProfile(peerId) {
       return signedIn()
         && peerId is string
@@ -53,6 +55,23 @@ service cloud.firestore {
             && caseExists(userCaseId())
             && peerId in caseParticipantIds(userCaseId())
           )
+          || attorneyCanReadPeerViaMemberRow(peerId)
+        );
+    }
+
+    /// Counsel may resolve a co-parent name when the peer has a membership row under a linked matter.
+    /// Uses the peer's `users.caseId` when set; otherwise no additional case discovery (client must
+    /// never fall back to showing raw Auth UIDs).
+    function attorneyCanReadPeerViaMemberRow(peerId) {
+      return isAttorney()
+        && exists(/databases/$(database)/documents/users/$(peerId))
+        && peerUserCaseId(peerId) != ''
+        && caseExists(peerUserCaseId(peerId))
+        && isAttorneyLinkedToCase(peerUserCaseId(peerId))
+        && (
+          peerId in caseParticipantIds(peerUserCaseId(peerId))
+          || exists(/databases/$(database)/documents/cases/$(peerUserCaseId(peerId))/members/$(peerId))
+          || exists(/databases/$(database)/documents/caseMembers/$(peerUserCaseId(peerId) + '_' + peerId))
         );
     }
 
@@ -141,6 +160,97 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/users/$(request.auth.uid)/cases/$(caseId));
     }
 
+    // -------------------------------------------------------------------------
+    // Attorney organization membership (Phase 3.1). Mirrors the server-side
+    // permission matrix in functions/src/legaltech/exhibits/team_roles.ts.
+    // -------------------------------------------------------------------------
+    function orgMemberPath(orgId) {
+      return /databases/$(database)/documents/attorneyOrganizations/$(orgId)/members/$(request.auth.uid);
+    }
+
+    /// Active firm membership. Revoked or disabled members are denied at once.
+    function isActiveOrgMember(orgId) {
+      return signedIn()
+        && isAttorney()
+        && exists(orgMemberPath(orgId))
+        && get(orgMemberPath(orgId)).data.get('status', '') == 'active';
+    }
+
+    function roleDefaultTeamPermissions(role) {
+      return (role == 'firm_admin' || role == 'partner')
+        ? [
+            'viewTeamExhibitSets', 'createTeamExhibitSets', 'editTeamExhibitSets',
+            'reorderTeamExhibitItems', 'addTeamRedactions', 'removeTeamRedactions',
+            'addTeamNotes', 'manageTeamMembers', 'exportTeamExhibits',
+            'archiveTeamExhibitSets', 'restoreTeamExhibitSets',
+            'viewTeamExhibitHistory', 'lockTeamExhibitSets', 'unlockTeamExhibitSets'
+          ]
+        : role == 'attorney'
+          ? [
+              'viewTeamExhibitSets', 'createTeamExhibitSets', 'editTeamExhibitSets',
+              'reorderTeamExhibitItems', 'addTeamRedactions', 'removeTeamRedactions',
+              'addTeamNotes', 'exportTeamExhibits', 'viewTeamExhibitHistory',
+              'archiveTeamExhibitSets', 'restoreTeamExhibitSets',
+              'lockTeamExhibitSets', 'unlockTeamExhibitSets'
+            ]
+          : (role == 'associate' || role == 'paralegal')
+            ? [
+                'viewTeamExhibitSets', 'editTeamExhibitSets', 'reorderTeamExhibitItems',
+                'addTeamRedactions', 'removeTeamRedactions', 'addTeamNotes',
+                'viewTeamExhibitHistory'
+              ]
+            : role == 'readonly_reviewer'
+              ? ['viewTeamExhibitSets', 'viewTeamExhibitHistory']
+              : [];
+    }
+
+    /// Active membership + permission from one member-document read.
+    /// Explicit member overrides win; otherwise role defaults apply.
+    function teamMemberAllows(member, permission) {
+      let explicit = member.get('teamPermissions', []);
+      return member.get('status', '') == 'active'
+        && (
+          explicit.size() > 0
+            ? permission in explicit
+            : permission in roleDefaultTeamPermissions(member.get('role', ''))
+        );
+    }
+
+    /// Matter link must exist and not be revoked / inactive / expired.
+    /// Mirrors assertAttorneyCaseAccess in attorney_authz.ts.
+    function isActiveAttorneyMatterLink(caseId) {
+      let linkPath = /databases/$(database)/documents/users/$(request.auth.uid)/cases/$(caseId);
+      return exists(linkPath)
+        && !(
+          get(linkPath).data.get('accessStatus', get(linkPath).data.get('status', 'active'))
+            in ['revoked', 'inactive', 'expired']
+        );
+    }
+
+    /// Firm membership + active matter access + the required permission.
+    /// Kept to one member read so deep child paths stay within the
+    /// document-access budget for a single rules evaluation.
+    function teamExhibitRead(orgId, caseId, permission) {
+      return signedIn()
+        && exists(orgMemberPath(orgId))
+        && teamMemberAllows(get(orgMemberPath(orgId)).data, permission)
+        && isActiveAttorneyMatterLink(caseId);
+    }
+
+    /// Team sets are firm-visible; private sets stay with owner + collaborators.
+    function teamSetVisibleToCaller(d) {
+      return d.get('visibility', 'team') == 'team'
+        || d.get('ownerUserId', '') == request.auth.uid
+        || request.auth.uid in d.get('collaboratorUserIds', []);
+    }
+
+    function teamSetChildRead(orgId, caseId, setId, permission) {
+      let setPath = /databases/$(database)/documents/attorneyOrganizations/$(orgId)/matters/$(caseId)/exhibitSets/$(setId);
+      return teamExhibitRead(orgId, caseId, permission)
+        && exists(setPath)
+        && teamSetVisibleToCaller(get(setPath).data);
+    }
+
     /// Read access for immutable ledger + overlays (timeline, exports).
     function ledgerCaseRead(caseId) {
       return isParticipant(caseId) || isAttorneyLinkedToCase(caseId);
@@ -179,6 +289,8 @@ service cloud.firestore {
         && data.fileName is string && data.fileName.size() > 0 && data.fileName.size() <= 500
         && data.fileUrl is string && data.fileUrl.size() > 0 && data.fileUrl.size() <= 2500
         && data.storagePath is string && data.storagePath.size() > 10 && data.storagePath.size() < 700
+        // File must live under this matter only (blocks cross-client path spoofing).
+        && data.storagePath.matches('cases/' + caseId + '/documents/.+')
         && data.createdAt is timestamp
         && (
           (!('notes' in data))
@@ -273,6 +385,17 @@ service cloud.firestore {
     function expenseMutableKeysOnly(next, prev) {
       return next.diff(prev).affectedKeys()
         .hasOnly(['paid', 'status', 'updatedAt', 'receiptUrl']);
+    }
+
+    /// Client may never mark an expense paid — only Stripe webhook / Admin SDK.
+    /// Schema-v1 finance docs are Cloud Functions–only for all updates.
+    function validClientExpenseUpdate(next, prev) {
+      return prev.get('schemaVersion', 0) < 1
+        && expenseMutableKeysOnly(next, prev)
+        && validExpenseUpdateShape(next, prev)
+        && next.paid == false
+        && next.status in ['unpaid', 'denied', 'pending']
+        && request.auth.uid != prev.createdBy;
     }
 
     /// Case thread message body + sender + time are immutable after create.
@@ -477,6 +600,20 @@ service cloud.firestore {
           ]);
       }
 
+      /// Attorney verification / account status — Cloud Functions only (no self-approve).
+      function attorneyVerificationImmutable() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny([
+            'verificationStatus',
+            'verificationSubmittedAt',
+            'verificationReviewedAt',
+            'verificationReviewedBy',
+            'verificationNotes',
+            'barStatus',
+            'accountStatus',
+          ]);
+      }
+
       function freeTrialUsedOk() {
         return !('freeTrialUsed' in request.resource.data)
           || request.resource.data.freeTrialUsed is bool;
@@ -544,6 +681,7 @@ service cloud.firestore {
         && userAccessLevelOk()
         && userFcmTokensOk()
         && clientPremiumStateImmutable()
+        && attorneyVerificationImmutable()
         && freeTrialUsedOk()
         && accountTypeOk()
         && profilePhotoUrlOk()
@@ -577,6 +715,157 @@ service cloud.firestore {
       match /cases/{caseLinkId} {
         allow read: if isSelf(userId);
         allow create, update, delete: if false;
+      }
+
+      /// Attorney work-product notes — never visible to co-parents.
+      match /attorneyMatterNotes/{noteId} {
+        allow read: if isSelf(userId);
+        allow create: if isSelf(userId)
+          && request.resource.data.keys().hasAll(['caseId', 'body', 'createdAt'])
+          && request.resource.data.caseId is string
+          && request.resource.data.caseId.size() > 0
+          && request.resource.data.caseId.size() <= 128
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 8000;
+        allow update: if isSelf(userId)
+          && request.resource.data.caseId == resource.data.caseId
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 8000;
+        allow delete: if isSelf(userId);
+      }
+
+      /// Attorney bookmarks into case records (message / timeline / document).
+      match /attorneyBookmarks/{bookmarkId} {
+        allow read: if isSelf(userId);
+        allow create: if isSelf(userId)
+          && request.resource.data.keys().hasAll(['caseId', 'targetType', 'targetId', 'label', 'createdAt'])
+          && request.resource.data.caseId is string
+          && request.resource.data.targetType is string
+          && request.resource.data.targetId is string
+          && request.resource.data.label is string
+          && request.resource.data.label.size() <= 200;
+        /// Folder assignment only (immutable citation fields).
+        allow update: if isSelf(userId)
+          && request.resource.data.caseId == resource.data.caseId
+          && request.resource.data.targetType == resource.data.targetType
+          && request.resource.data.targetId == resource.data.targetId
+          && request.resource.data.label == resource.data.label
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['folderId', 'updatedAt']);
+        allow delete: if isSelf(userId);
+      }
+
+      /// Private counsel evidence folders (parents never see these).
+      match /attorneyEvidenceFolders/{folderId} {
+        allow read: if isSelf(userId);
+        allow create: if isSelf(userId)
+          && request.resource.data.keys().hasAll(['caseId', 'name', 'createdAt'])
+          && request.resource.data.caseId is string
+          && request.resource.data.caseId.size() > 0
+          && request.resource.data.caseId.size() <= 128
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80;
+        allow update: if false;
+        allow delete: if isSelf(userId);
+      }
+
+      /// Attorney Evidence Workspace (Phase 3) — private work product.
+      /// Server-written via callables; references + overlays only.
+      match /attorneyExhibitSets/{setId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+        match /items/{itemId} {
+          allow read: if isSelf(userId);
+          allow create, update, delete: if false;
+        }
+      }
+      match /attorneyRedactions/{redactionId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 4 — private attorney decision log (work product). Server-written
+      /// via callables only; entries are append-only history.
+      match /attorneyDecisionLogs/{logId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+        match /entries/{entryId} {
+          allow read: if isSelf(userId);
+          allow create, update, delete: if false;
+        }
+      }
+
+      /// Phase 4 — private attorney strategy workspace notes (work product).
+      match /attorneyStrategyNotes/{noteId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 4 — generated analytics report manifests (references + counts only).
+      match /attorneyAnalyticsReports/{reportId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 5 — private attorney interest scenarios (work product).
+      match /attorneyInterestScenarios/{scenarioId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 5 — private attorney financial review snapshots (work product).
+      match /attorneyFinancialReviews/{reviewId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 5 — private attorney financial export manifests (work product).
+      match /attorneyFinancialExports/{exportId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 6 — private attorney deposition projects (work product).
+      match /attorneyDepositionProjects/{projectId} {
+        allow read: if isSelf(userId);
+        allow create, update, delete: if false;
+
+        match /analyses/{analysisId} {
+          allow read: if isSelf(userId);
+          allow create, update, delete: if false;
+        }
+        match /questionSets/{questionSetId} {
+          allow read: if isSelf(userId);
+          allow create, update, delete: if false;
+          match /entries/{entryId} {
+            allow read: if isSelf(userId);
+            allow create, update, delete: if false;
+          }
+        }
+        match /worksheetVersions/{versionId} {
+          allow read: if isSelf(userId);
+          allow create, update, delete: if false;
+        }
+        match /activity/{activityId} {
+          allow read: if isSelf(userId);
+          allow create, update, delete: if false;
+        }
+      }
+
+      /// Per-counsel matter review cursor (“what changed since I reviewed”).
+      /// Doc id = caseId. Never shared across firm members.
+      match /attorneyCaseReviews/{caseId} {
+        allow read: if isSelf(userId);
+        allow create, update: if isSelf(userId)
+          && request.resource.data.caseId == caseId
+          && request.resource.data.caseId is string
+          && request.resource.data.caseId.size() > 0
+          && request.resource.data.caseId.size() <= 128
+          && request.resource.data.keys().hasOnly(['caseId', 'lastReviewedAt', 'updatedAt']);
+        allow delete: if isSelf(userId);
       }
     }
 
@@ -613,9 +902,23 @@ service cloud.firestore {
           .hasOnly(['custodyScheduleRule', 'custodyPattern', 'updatedAt']);
       }
 
+      /// Counsel (or parents) may set court-facing caption fields used on PDFs.
+      function courtCaptionFieldsOnlyUpdate() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['courtCaseNumber', 'courtCaption', 'courtVenue', 'updatedAt']);
+      }
+
       allow update: if signedIn()
-        && canMutateCaseData(caseId)
-        && (caseMembershipUnchanged() || custodyScheduleFieldsOnlyUpdate());
+        && (
+          (
+            canMutateCaseData(caseId)
+            && (caseMembershipUnchanged() || custodyScheduleFieldsOnlyUpdate() || courtCaptionFieldsOnlyUpdate())
+          )
+          || (
+            isAttorneyLinkedToCase(caseId)
+            && courtCaptionFieldsOnlyUpdate()
+          )
+        );
 
       allow delete: if false;
 
@@ -704,12 +1007,87 @@ service cloud.firestore {
 
       match /expenses/{eid} {
         allow read: if ledgerCaseRead(caseId);
-        /// Created only via Cloud Function [createCaseExpense] (free-tier quota enforced server-side).
+        /// Created only via Cloud Function [createCaseExpense] /
+        /// [createFinanceExpense] (free-tier quota enforced server-side).
         allow create: if false;
+        /// Paid / settlement only via Stripe webhook (Admin SDK).
+        /// Schema-v1 updates only via finance callables.
+        /// Legacy: other parent may deny/unpaid only — never self-approve or mark paid.
         allow update: if canMutateCaseData(caseId)
-          && expenseMutableKeysOnly(request.resource.data, resource.data)
-          && validExpenseUpdateShape(request.resource.data, resource.data);
+          && validClientExpenseUpdate(request.resource.data, resource.data);
         allow delete: if false;
+
+        /// Schema-v1 finance subcollections — Admin SDK / Cloud Functions only.
+        match /revisions/{revisionId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /documents/{documentId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /timeline/{eventId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /reimbursementRequests/{requestId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /disputes/{disputeId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /payments/{paymentId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /messages/{messageId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /paymentIdempotency/{key} {
+          allow read: if canMutateCaseData(caseId)
+            && key.matches('^' + request.auth.uid + '_.*');
+          allow create, update, delete: if false;
+        }
+      }
+
+      match /recurringExpenses/{rid} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if false;
+      }
+
+      /// Dedup keys for [createFinanceExpense] — Cloud Functions only.
+      match /expenseIdempotency/{key} {
+        allow read: if canMutateCaseData(caseId)
+          && key.matches('^' + request.auth.uid + '_.*');
+        allow create, update, delete: if false;
+      }
+
+      /// Batch receipt payments — Cloud Functions write; case members read.
+      match /batchPayments/{batchPaymentId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if false;
+
+        match /allocations/{allocationId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /auditEvents/{eventId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+        match /adjustments/{adjustmentId} {
+          allow read: if ledgerCaseRead(caseId);
+          allow create, update, delete: if false;
+        }
+      }
+
+      match /batchPaymentIdempotency/{key} {
+        allow read: if canMutateCaseData(caseId)
+          && key.matches('^' + request.auth.uid + '_.*');
+        allow create, update, delete: if false;
       }
 
       match /exchanges/{eid} {
@@ -789,6 +1167,67 @@ service cloud.firestore {
 
         allow delete: if ledgerCaseRead(caseId)
           && resource.data.uploadedBy == request.auth.uid;
+      }
+
+      /// Evidence Integrity overlay (Phase 1) — hashes + pointers only.
+      /// Never client-writable; clients cannot forge crypto fields.
+      match /integrityEvents/{eventId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if false;
+      }
+      match /integrityCheckpoints/{checkpointId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if false;
+      }
+      match /evidenceManifests/{manifestId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if false;
+      }
+      match /integrityMeta/{docId} {
+        allow read: if ledgerCaseRead(caseId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 10 — critical safety alerts (counsel work product). Parents denied.
+      match /criticalSafetyAlerts/{alertId} {
+        allow read: if isAttorneyLinkedToCase(caseId)
+          || (isAttorney() && isActiveAttorneyMatterLink(caseId));
+        allow create, update, delete: if false;
+        match /reviewEvents/{eventId} {
+          allow read: if isAttorneyLinkedToCase(caseId)
+            || (isAttorney() && isActiveAttorneyMatterLink(caseId));
+          allow create, update, delete: if false;
+        }
+      }
+
+      /// Phase 9 — custodian certification packages (counsel / custodian work product).
+      match /custodianCertificationPackages/{packageId} {
+        allow read: if isAttorneyLinkedToCase(caseId)
+          || (isAttorney() && isActiveAttorneyMatterLink(caseId));
+        allow create, update, delete: if false;
+        match /reviewEvents/{eventId} {
+          allow read: if isAttorneyLinkedToCase(caseId)
+            || (isAttorney() && isActiveAttorneyMatterLink(caseId));
+          allow create, update, delete: if false;
+        }
+      }
+
+      /// Phase 8 — jurisdictional applicability records (counsel work product).
+      match /jurisdictionalApplicability/{recordId} {
+        allow read: if isAttorneyLinkedToCase(caseId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 8 — recorded parenting activity report manifests (counsel work product).
+      match /parentingActivityReports/{reportId} {
+        allow read: if isAttorneyLinkedToCase(caseId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 8 — attorney-entered matter rule references (counsel work product).
+      match /matterRules/{ruleId} {
+        allow read: if isAttorneyLinkedToCase(caseId);
+        allow create, update, delete: if false;
       }
 
       match /recurring_patterns/{rid} {
@@ -1232,6 +1671,78 @@ service cloud.firestore {
       }
     }
 
+    // Feature flags for finance / MGE rollout — readable by signed-in users;
+    // writes only via Admin SDK / Cloud Functions.
+    match /appConfig/{docId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Payment accounts / webhooks / reconciliation / AI jobs / report exports — CF only writes.
+    match /paymentAccounts/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update, delete: if false;
+    }
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+    match /paymentReconciliation/{recordId} {
+      allow read, write: if false;
+    }
+    match /aiProcessingJobs/{jobId} {
+      allow read: if signedIn()
+        && resource.data.createdByUserId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // AI observability — server writes only. Users may read their own request
+    // metadata (no prompts/responses stored by default). Never parent-readable
+    // via family collections.
+    // -------------------------------------------------------------------------
+    match /aiRequests/{aiRequestId} {
+      allow read: if signedIn()
+        && resource.data.requestingUserId == request.auth.uid;
+      allow create, update, delete: if false;
+
+      match /events/{eventId} {
+        allow read: if signedIn()
+          && get(/databases/$(database)/documents/aiRequests/$(aiRequestId))
+            .data.requestingUserId == request.auth.uid;
+        allow create, update, delete: if false;
+      }
+    }
+
+    match /aiFeedback/{feedbackId} {
+      allow read: if signedIn()
+        && resource.data.requestingUserId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /aiPricingConfigurations/{configurationId} {
+      allow read, write: if false;
+    }
+
+    match /aiMetricsDaily/{metricId} {
+      allow read, write: if false;
+    }
+
+    match /aiExperiments/{experimentId} {
+      allow read, write: if false;
+    }
+
+    match /aiDiagnosticSessions/{sessionId} {
+      allow read, write: if false;
+    }
+    match /reportExports/{exportId} {
+      allow read: if signedIn()
+        && resource.data.createdByUserId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+    match /securityAuditLogs/{eventId} {
+      allow read, write: if false;
+    }
+
     // Admin audit + refund logs — Cloud Functions (Admin SDK) only.
     match /adminAuditLog/{entryId} {
       allow read, write: if false;
@@ -1241,6 +1752,230 @@ service cloud.firestore {
     }
     match /adminInvites/{inviteId} {
       allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Attorney → client invitations (METHOD A). Writes via Cloud Functions only.
+    // -------------------------------------------------------------------------
+    match /attorneyClientInvitations/{invitationId} {
+      function invitationAddressedToAuth() {
+        let email = request.auth.token.email != null
+          ? request.auth.token.email
+          : '';
+        let phone = request.auth.token.phone_number != null
+          ? request.auth.token.phone_number
+          : '';
+        return resource.data.get('clientUserId', '') == request.auth.uid
+          || (
+            resource.data.get('intendedClientEmail', '') != ''
+            && email != ''
+            && resource.data.get('intendedClientEmail', '') == email
+          )
+          || (
+            resource.data.get('intendedClientPhone', '') != ''
+            && phone != ''
+            && resource.data.get('intendedClientPhone', '') == phone
+          );
+      }
+
+      allow read: if signedIn()
+        && (
+          resource.data.attorneyUserId == request.auth.uid
+          || invitationAddressedToAuth()
+        );
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Attorney → co-counsel / staff team invitations. Writes via Cloud Functions.
+    // -------------------------------------------------------------------------
+    match /attorneyTeamInvitations/{invitationId} {
+      function teamInviteAddressedToAuth() {
+        let email = request.auth.token.email != null
+          ? request.auth.token.email
+          : '';
+        return resource.data.get('inviteeUserId', '') == request.auth.uid
+          || (
+            resource.data.get('inviteeEmail', '') != ''
+            && email != ''
+            && resource.data.get('inviteeEmail', '') == email
+          );
+      }
+
+      allow read: if signedIn()
+        && (
+          resource.data.inviterUserId == request.auth.uid
+          || teamInviteAddressedToAuth()
+          || (
+            resource.data.get('clientUserId', '') != ''
+            && resource.data.get('clientUserId', '') == request.auth.uid
+          )
+        );
+      allow create, update, delete: if false;
+    }
+
+    /// Server-maintained attorney access grants (reference + permissions).
+    match /attorneyAccess/{accessId} {
+      allow read: if signedIn()
+        && (
+          resource.data.attorneyUserId == request.auth.uid
+          || resource.data.clientUserId == request.auth.uid
+          || (
+            resource.data.legalStaffUserIds is list
+            && request.auth.uid in resource.data.legalStaffUserIds
+          )
+        );
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Team-shared attorney exhibit workspaces (Phase 3.1).
+    // Attorney work product: parents, other firms, and unauthorized staff are
+    // denied. All writes go through Cloud Functions callables.
+    // -------------------------------------------------------------------------
+    match /attorneyOrganizations/{orgId} {
+      allow read: if isActiveOrgMember(orgId);
+      allow create, update, delete: if false;
+
+      match /members/{memberUserId} {
+        allow read: if signedIn()
+          && (request.auth.uid == memberUserId || isActiveOrgMember(orgId));
+        allow create, update, delete: if false;
+      }
+
+      match /matters/{caseId} {
+        allow read: if isActiveOrgMember(orgId) && isActiveAttorneyMatterLink(caseId);
+        allow create, update, delete: if false;
+
+        match /exhibitSets/{exhibitSetId} {
+          allow read: if teamExhibitRead(orgId, caseId, 'viewTeamExhibitSets')
+            && teamSetVisibleToCaller(resource.data);
+          allow create, update, delete: if false;
+
+          match /items/{itemId} {
+            allow read: if teamSetChildRead(orgId, caseId, exhibitSetId, 'viewTeamExhibitSets');
+            allow create, update, delete: if false;
+          }
+
+          /// Overlays only — original evidence is never mutated.
+          match /redactions/{redactionId} {
+            allow read: if teamSetChildRead(orgId, caseId, exhibitSetId, 'viewTeamExhibitSets');
+            allow create, update, delete: if false;
+          }
+
+          /// Immutable, append-only snapshots — backend-written.
+          match /versions/{versionId} {
+            allow read: if teamSetChildRead(orgId, caseId, exhibitSetId, 'viewTeamExhibitHistory');
+            allow create, update, delete: if false;
+          }
+
+          /// Append-only collaboration history — backend-written.
+          match /activity/{activityId} {
+            allow read: if teamSetChildRead(orgId, caseId, exhibitSetId, 'viewTeamExhibitHistory');
+            allow create, update, delete: if false;
+          }
+
+          /// Server-only replay cache for expensive operations.
+          match /idempotency/{idempotencyKey} {
+            allow read, create, update, delete: if false;
+          }
+        }
+      }
+
+      /// Phase 7 — legal practice management connections (server-written).
+      match /connections/{connectionId} {
+        allow read: if isActiveOrgMember(orgId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 7 — OAuth token vault. Deny all client access.
+      match /connectionSecrets/{connectionId} {
+        allow read, create, update, delete: if false;
+      }
+
+      /// Phase 7 — pending OAuth sessions / PKCE. Deny all client access.
+      match /oauthAuthSessions/{connectionId} {
+        allow read, create, update, delete: if false;
+      }
+
+      /// Phase 7 — case ↔ external matter mappings (server-written).
+      match /matterMappings/{mappingId} {
+        allow read: if isActiveOrgMember(orgId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 7 — approved-document sync jobs (server-written).
+      match /syncJobs/{jobId} {
+        allow read: if isActiveOrgMember(orgId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 9 — custodian certification templates (server-written).
+      match /custodianCertificationTemplates/{templateId} {
+        allow read: if isActiveOrgMember(orgId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 10 — organization safety alert policies (server-written).
+      match /safetyPolicies/{policyId} {
+        allow read: if isActiveOrgMember(orgId);
+        allow create, update, delete: if false;
+      }
+
+      /// Phase 10 — minimized external safety notices. Deny all client access.
+      match /safetyNotifications/{notificationId} {
+        allow read, create, update, delete: if false;
+      }
+    }
+
+    /// Phase 8 — jurisdictional legal content library (attorney read; server write).
+    match /legalContent/{ruleId} {
+      allow read: if signedIn() && isAttorney();
+      allow create, update, delete: if false;
+      match /versions/{versionId} {
+        allow read: if signedIn() && isAttorney();
+        allow create, update, delete: if false;
+      }
+    }
+
+    /// Server-authoritative audit stream — clients cannot write.
+    match /auditEvents/{eventId} {
+      allow read: if signedIn()
+        && (
+          resource.data.get('actorUserId', '') == request.auth.uid
+          || resource.data.get('attorneyUserId', '') == request.auth.uid
+        );
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Attorney → client one-way messages (court-grade outbound mail).
+    // Writes via Cloud Functions only. Clients cannot reply/edit/delete.
+    // Drafts visible only to authoring attorney.
+    // -------------------------------------------------------------------------
+    match /attorney_messages/{messageId} {
+      function isMessageAttorney() {
+        return resource.data.attorneyId == request.auth.uid;
+      }
+      function isMessageClient() {
+        return resource.data.clientId == request.auth.uid;
+      }
+      function isSentOrLater() {
+        return resource.data.status in ['sent', 'delivered', 'read'];
+      }
+      function attorneyLinkedToMessageCase() {
+        return isActiveAttorneyMatterLink(resource.data.caseId);
+      }
+
+      allow read: if signedIn() && (
+        (isMessageAttorney() && (
+          resource.data.status == 'draft' || attorneyLinkedToMessageCase()
+        ))
+        || (isMessageClient() && isSentOrLater())
+      );
+
+      // All creates/updates/deletes go through callables (Admin SDK).
+      allow create, update, delete: if false;
     }
   }
 }

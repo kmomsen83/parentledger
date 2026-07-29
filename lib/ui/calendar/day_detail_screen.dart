@@ -625,7 +625,7 @@ class _QuickActionsCard extends StatelessWidget {
                   Navigator.push<void>(
                     context,
                     MaterialPageRoute<void>(
-                      builder: (_) => const DocumentsLibraryScreen(),
+                      builder: (_) => DocumentsLibraryScreen(caseId: caseId),
                     ),
                   );
                 },

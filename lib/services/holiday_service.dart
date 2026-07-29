@@ -91,6 +91,23 @@ class HolidayService {
     });
   }
 
+  /// All case holidays that fall in [year] (local calendar year).
+  static Stream<List<Holiday>> watchHolidaysForYear(String caseId, int year) {
+    final start = Holiday.dateKeyFor(DateTime(year, 1, 1));
+    final end = Holiday.dateKeyFor(DateTime(year, 12, 31));
+    return holidaysCol(caseId)
+        .where('dateKey', isGreaterThanOrEqualTo: start)
+        .where('dateKey', isLessThanOrEqualTo: end)
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => Holiday.fromFirestore(d.id, d.data()))
+          .toList()
+        ..sort((a, b) => a.dateLocal.compareTo(b.dateLocal));
+      return list;
+    });
+  }
+
   static Future<Holiday?> getHolidayByDate(String caseId, DateTime localDay) async {
     final key = Holiday.dateKeyFor(
       DateTime(localDay.year, localDay.month, localDay.day),

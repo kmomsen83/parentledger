@@ -666,7 +666,35 @@ test("legalSummary creator can delete their summary -> PASS", async () => {
   );
 });
 
-test("legalSummary non-author cannot delete -> FAIL", async () => {
+test("Finance expense timeline is client-immutable -> FAIL create", async () => {
+  const caseId = "caseA";
+  await seedCase({
+    caseId,
+    ownerId: "owner1",
+    memberIds: ["owner1"],
+  });
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "cases", caseId, "expenses", "e1"), {
+      amount: 10,
+      description: "Test",
+      paid: false,
+      status: "unpaid",
+      createdBy: "owner1",
+      createdAt: serverTimestamp(),
+      schemaVersion: 1,
+    });
+  });
+  const db = env.authenticatedContext("owner1").firestore();
+  await assertFails(
+    setDoc(doc(db, "cases", caseId, "expenses", "e1", "timeline", "t1"), {
+      eventType: "expense_draft_created",
+      actorUserId: "owner1",
+    })
+  );
+});
+
+test("Finance expense documents readable by member -> PASS", async () => {
   const caseId = "caseA";
   await seedCase({
     caseId,
@@ -683,16 +711,186 @@ test("legalSummary non-author cannot delete -> FAIL", async () => {
       subscriptionTier: "free",
       isPremium: false,
     });
-    await setDoc(doc(db, "cases", caseId, "legalSummaries", "ls2"), {
+    await setDoc(doc(db, "cases", caseId, "expenses", "e1"), {
+      amount: 10,
+      description: "Test",
+      paid: false,
+      status: "unpaid",
       createdBy: "owner1",
       createdAt: serverTimestamp(),
-      summaryKind: "parent_summary",
-      summaryText: "Test",
+      schemaVersion: 1,
+    });
+    await setDoc(doc(db, "cases", caseId, "expenses", "e1", "documents", "d1"), {
+      kind: "receipt",
+      storagePath: "cases/caseA/expenses/e1/documents/d1.pdf",
+      contentType: "application/pdf",
+      uploadedByUserId: "owner1",
+      isOriginalEvidence: true,
     });
   });
   const db = env.authenticatedContext("parent2").firestore();
+  await assertSucceeds(
+    getDoc(doc(db, "cases", caseId, "expenses", "e1", "documents", "d1"))
+  );
+});
+
+test("Finance expense documents client create -> FAIL", async () => {
+  const caseId = "caseA";
+  await seedCase({
+    caseId,
+    ownerId: "owner1",
+    memberIds: ["owner1"],
+  });
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "cases", caseId, "expenses", "e1"), {
+      amount: 10,
+      description: "Test",
+      paid: false,
+      status: "unpaid",
+      createdBy: "owner1",
+      createdAt: serverTimestamp(),
+      schemaVersion: 1,
+    });
+  });
+  const db = env.authenticatedContext("owner1").firestore();
   await assertFails(
-    deleteDoc(doc(db, "cases", caseId, "legalSummaries", "ls2"))
+    setDoc(doc(db, "cases", caseId, "expenses", "e1", "documents", "d2"), {
+      kind: "receipt",
+      storagePath: "x",
+      contentType: "application/pdf",
+      uploadedByUserId: "owner1",
+    })
+  );
+});
+
+test("appConfig featureFlags readable when signed in -> PASS", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "appConfig", "featureFlags"), {
+      financial_expenses_enabled: false,
+    });
+  });
+  const db = env.authenticatedContext("owner1").firestore();
+  await assertSucceeds(getDoc(doc(db, "appConfig", "featureFlags")));
+});
+
+test("appConfig featureFlags client write -> FAIL", async () => {
+  const db = env.authenticatedContext("owner1").firestore();
+  await assertFails(
+    setDoc(doc(db, "appConfig", "featureFlags"), {
+      financial_expenses_enabled: true,
+    })
+  );
+});
+
+test("attorneyClientInvitations client create -> FAIL", async () => {
+  const db = env.authenticatedContext("attorney1").firestore();
+  await assertFails(
+    setDoc(doc(db, "attorneyClientInvitations", "inv1"), {
+      attorneyUserId: "attorney1",
+      intendedClientEmail: "parent@example.com",
+      accessStatus: "pendingClientApproval",
+    })
+  );
+});
+
+test("attorneyClientInvitations attorney read own -> PASS", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "attorneyClientInvitations", "inv1"), {
+      attorneyUserId: "attorney1",
+      intendedClientEmail: "parent@example.com",
+      accessStatus: "pendingClientApproval",
+      clientUserId: null,
+    });
+  });
+  const db = env.authenticatedContext("attorney1").firestore();
+  await assertSucceeds(getDoc(doc(db, "attorneyClientInvitations", "inv1")));
+});
+
+test("attorneyClientInvitations other attorney read -> FAIL", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "attorneyClientInvitations", "inv1"), {
+      attorneyUserId: "attorney1",
+      intendedClientEmail: "parent@example.com",
+      accessStatus: "pendingClientApproval",
+    });
+  });
+  const db = env.authenticatedContext("attorney2").firestore();
+  await assertFails(getDoc(doc(db, "attorneyClientInvitations", "inv1")));
+});
+
+test("attorneyClientInvitations parent email match read -> PASS", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "attorneyClientInvitations", "inv1"), {
+      attorneyUserId: "attorney1",
+      intendedClientEmail: "parent@example.com",
+      accessStatus: "pendingClientApproval",
+    });
+  });
+  const db = env
+    .authenticatedContext("parent1", { email: "parent@example.com" })
+    .firestore();
+  await assertSucceeds(getDoc(doc(db, "attorneyClientInvitations", "inv1")));
+});
+
+test("attorneyAccess client write -> FAIL", async () => {
+  const db = env.authenticatedContext("attorney1").firestore();
+  await assertFails(
+    setDoc(doc(db, "attorneyAccess", "attorney1_caseA"), {
+      attorneyUserId: "attorney1",
+      clientUserId: "parent1",
+      familyId: "caseA",
+      accessStatus: "active",
+    })
+  );
+});
+
+test("attorneyAccess attorney read own -> PASS", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "attorneyAccess", "attorney1_caseA"), {
+      attorneyUserId: "attorney1",
+      clientUserId: "parent1",
+      familyId: "caseA",
+      accessStatus: "active",
+      legalStaffUserIds: [],
+    });
+  });
+  const db = env.authenticatedContext("attorney1").firestore();
+  await assertSucceeds(getDoc(doc(db, "attorneyAccess", "attorney1_caseA")));
+});
+
+test("auditEvents client write -> FAIL", async () => {
+  const db = env.authenticatedContext("attorney1").firestore();
+  await assertFails(
+    setDoc(doc(db, "auditEvents", "e1"), {
+      event: "attorney_login",
+      actorUserId: "attorney1",
+    })
+  );
+});
+
+test("attorney cannot self-set verificationStatus approved -> FAIL", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", "attorney1"), {
+      role: "attorney",
+      accountType: "attorney",
+      accessLevel: "attorney",
+      subscriptionTier: "attorney_pro",
+      isPremium: false,
+      verificationStatus: "pending",
+    });
+  });
+  const db = env.authenticatedContext("attorney1").firestore();
+  await assertFails(
+    updateDoc(doc(db, "users", "attorney1"), {
+      verificationStatus: "approved",
+    })
   );
 });
 

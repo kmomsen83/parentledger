@@ -55,6 +55,33 @@
   </style>
 
   <script>
+    // Public marketing must not boot the Flutter product shell — including when
+    // a Firebase session cookie exists. Intentional entry (/attorney, invites,
+    // ?signin=1, etc.) continues into the app.
+    (function () {
+      var path = (location.pathname || '/').toLowerCase();
+      if (path.length > 1 && path.charAt(path.length - 1) === '/') {
+        path = path.slice(0, -1);
+      }
+      var q = new URLSearchParams(location.search || '');
+      var wantsProduct =
+        path === '/attorney' ||
+        path.indexOf('/attorney/') === 0 ||
+        path === '/login' ||
+        path === '/register' ||
+        path.indexOf('/invite') !== -1 ||
+        q.get('signin') === '1' ||
+        q.has('invite') ||
+        q.has('token') ||
+        q.has('code');
+      if (path === '/landing' || path === '/studio' || path.indexOf('/studio/') === 0) {
+        return;
+      }
+      if (!wantsProduct) {
+        location.replace('/landing' + location.search + location.hash);
+      }
+    })();
+
     // Skip FCM/Analytics SDK modules on web startup.
     window.flutterfire_ignore_scripts = ['analytics', 'messaging'];
 

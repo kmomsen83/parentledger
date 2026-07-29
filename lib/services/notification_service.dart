@@ -21,17 +21,17 @@ class NotificationService {
       itemsCol(userId).orderBy('createdAt', descending: true).snapshots();
 
   /// Single-subscription stream — use at most one [StreamBuilder] consumer per mounted subtree.
-  static Stream<int> watchUnreadCount(String userId) =>
+  static Stream<int> watchUnreadCount(String userId) => itemsCol(userId)
+      .where('read', isEqualTo: false)
+      .snapshots()
+      .map((s) => s.docs.length);
+
+  /// Unread count respecting counsel category toggles ([AttorneyNotificationPreferences]).
+  static Stream<int> watchCounselFilteredUnreadCount(String userId) =>
       itemsCol(userId)
           .where('read', isEqualTo: false)
           .snapshots()
-          .map((s) => s.docs.length);
-
-  /// Unread count respecting counsel category toggles ([AttorneyNotificationPreferences]).
-  static Stream<int> watchCounselFilteredUnreadCount(String userId) => itemsCol(userId)
-      .where('read', isEqualTo: false)
-      .snapshots()
-      .asyncMap((snap) async {
+          .asyncMap((snap) async {
         final prefs = await AttorneyNotificationPreferences.loadAll();
         var n = 0;
         for (final d in snap.docs) {
@@ -50,7 +50,8 @@ class NotificationService {
 
   static Future<void> markAllAsRead(String userId) async {
     final batch = _db.batch();
-    final snapshot = await itemsCol(userId).where('read', isEqualTo: false).get();
+    final snapshot =
+        await itemsCol(userId).where('read', isEqualTo: false).get();
     for (final doc in snapshot.docs) {
       batch.update(doc.reference, <String, dynamic>{'read': true});
     }
@@ -61,7 +62,9 @@ class NotificationService {
     required String userId,
     required String notificationId,
   }) =>
-      itemsCol(userId).doc(notificationId).update(<String, dynamic>{'read': true});
+      itemsCol(userId)
+          .doc(notificationId)
+          .update(<String, dynamic>{'read': true});
 
   static Future<void> _create({
     required String userId,
@@ -71,6 +74,8 @@ class NotificationService {
     required String caseId,
     Map<String, dynamic>? metadata,
     String? counselCategory,
+    /// When false, creates an in-app inbox item without phone push.
+    bool push = true,
   }) async {
     await itemsCol(userId).add(<String, dynamic>{
       'type': type,
@@ -79,6 +84,7 @@ class NotificationService {
       'createdAt': FieldValue.serverTimestamp(),
       'read': false,
       'caseId': caseId,
+      if (!push) 'push': false,
       if (counselCategory != null && counselCategory.isNotEmpty)
         'counselCategory': counselCategory,
       if (metadata != null) 'metadata': metadata,
@@ -104,8 +110,8 @@ class NotificationService {
     final ids = FirestoreFields.readCaseMemberIds(caseSnap.data() ?? {});
     if (ids.isEmpty) return 'Clients';
 
-    final snaps =
-        await Future.wait(ids.map((id) => _db.collection('users').doc(id).get()));
+    final snaps = await Future.wait(
+        ids.map((id) => _db.collection('users').doc(id).get()));
 
     final names = <String>[];
     for (final s in snaps) {
@@ -145,7 +151,8 @@ class NotificationService {
     Map<String, dynamic>? metadata,
     String? excludeUserId,
   }) async {
-    if (!await AttorneyNotificationPreferences.isCategoryEnabled(counselCategory)) {
+    if (!await AttorneyNotificationPreferences.isCategoryEnabled(
+        counselCategory)) {
       return;
     }
     final attorneys = await attorneyUserIdsForCase(caseId);
@@ -182,7 +189,8 @@ class NotificationService {
       caseId: caseId,
       counselCategory: AttorneyNotificationPreferences.catExchange,
       title: title,
-      body: 'Review the custody schedule and exchange timeline for this matter.',
+      body:
+          'Review the custody schedule and exchange timeline for this matter.',
       metadata: <String, dynamic>{'totalMissed': totalMissed},
     );
   }
@@ -270,8 +278,11 @@ class NotificationService {
     required String conversationId,
     required String messageId,
     required String preview,
+    List<String>? knownMemberIds,
   }) async {
-    final members = await _caseMemberIds(caseId);
+    final members = (knownMemberIds != null && knownMemberIds.isNotEmpty)
+        ? knownMemberIds
+        : await _caseMemberIds(caseId);
     final recipients = members.where((m) => m != senderId).toList();
     final safePreview = preview.trim();
     await _notifyCaseMembers(
@@ -301,7 +312,9 @@ class NotificationService {
       recipients: recipients,
       type: 'expense',
       title: '\$${amount.toStringAsFixed(2)} expense added',
-      body: description.trim().isEmpty ? 'A new shared expense was added.' : description,
+      body: description.trim().isEmpty
+          ? 'A new shared expense was added.'
+          : description,
       metadata: <String, dynamic>{'expenseId': expenseId},
     );
   }
@@ -321,6 +334,77 @@ class NotificationService {
           : 'Your submitted expense was denied.',
       caseId: caseId,
       metadata: <String, dynamic>{'expenseId': expenseId, 'approved': approved},
+    );
+  }
+
+  /// Lock-screen-safe: no dollar amounts in the title.
+  static Future<void> notifyFinanceReimbursementRequest({
+    required String caseId,
+    required String createdBy,
+    required String expenseId,
+  }) async {
+    final members = await _caseMemberIds(caseId);
+    final recipients = members.where((m) => m != createdBy).toList();
+    await _notifyCaseMembers(
+      caseId: caseId,
+      recipients: recipients,
+      type: 'expense',
+      title: 'New ParentLedger reimbursement request',
+      body: 'A co-parent submitted a reimbursement request for your review.',
+      metadata: <String, dynamic>{
+        'expenseId': expenseId,
+        'financeSchema': 1,
+      },
+    );
+  }
+
+  static Future<void> notifyFinanceRequestViewed({
+    required String caseId,
+    required String expenseId,
+    required String creatorUid,
+  }) async {
+    // In-app only — opening a request must not fire lock-screen pushes.
+    await _create(
+      userId: creatorUid,
+      type: 'expense',
+      title: 'Reimbursement request viewed',
+      body: 'Your co-parent opened the reimbursement request.',
+      caseId: caseId,
+      push: false,
+      metadata: <String, dynamic>{
+        'expenseId': expenseId,
+        'financeSchema': 1,
+      },
+    );
+  }
+
+  static Future<void> notifyFinanceReviewAction({
+    required String caseId,
+    required String expenseId,
+    required String creatorUid,
+    required String action,
+    required String requestStatus,
+  }) async {
+    final title = switch (action) {
+      'approve' => 'Reimbursement request approved',
+      'partial_approve' => 'Reimbursement partially approved',
+      'counter' => 'Counteroffer received',
+      'decline' => 'Reimbursement request declined',
+      'ask_question' => 'Question received on reimbursement',
+      _ => 'Reimbursement request updated',
+    };
+    await _create(
+      userId: creatorUid,
+      type: 'expense',
+      title: title,
+      body: 'Open ParentLedger to review the updated reimbursement status.',
+      caseId: caseId,
+      metadata: <String, dynamic>{
+        'expenseId': expenseId,
+        'action': action,
+        'requestStatus': requestStatus,
+        'financeSchema': 1,
+      },
     );
   }
 

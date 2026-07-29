@@ -3,8 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
-
 import '../design/design.dart';
 import '../models/case_event.dart';
 import '../models/timeline_event_model.dart';
@@ -23,6 +21,7 @@ import '../util/subscription_limits.dart';
 import '../util/subscription_gate.dart';
 import 'check_in/check_in_detail_screen.dart';
 import 'check_in/check_in_timeline_preview.dart';
+import 'pdf_preview_screen.dart';
 import 'widgets/attorney_case_switcher.dart';
 import 'package:provider/provider.dart';
 
@@ -157,9 +156,13 @@ class _CaseUnifiedTimelineScreenState extends State<CaseUnifiedTimelineScreen> {
       );
       if (!mounted) return;
       Navigator.of(context).pop();
-      await Printing.sharePdf(
-        bytes: pdf,
-        filename: 'timeline_${widget.caseId}.pdf',
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PDFPreviewScreen(
+            initialBytes: pdf,
+            title: 'Timeline export',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -616,10 +619,14 @@ class _CaseUnifiedTimelineScreenState extends State<CaseUnifiedTimelineScreen> {
                                   actors: actors,
                                   integrityVerified: true,
                                 );
-                                await Printing.sharePdf(
-                                  bytes: pdf,
-                                  filename:
-                                      'timeline_selection_${widget.caseId}.pdf',
+                                if (!context.mounted) return;
+                                await Navigator.of(context).push<void>(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => PDFPreviewScreen(
+                                      initialBytes: pdf,
+                                      title: 'Timeline selection',
+                                    ),
+                                  ),
                                 );
                                 if (!context.mounted) return;
                                 final rows = models.map((ev) {

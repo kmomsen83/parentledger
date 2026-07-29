@@ -43,7 +43,8 @@ class TimelineEventModel {
       type == 'expense' ||
       type == CaseEventTypes.expenseCreated ||
       type == CaseEventTypes.expenseApproved ||
-      type == CaseEventTypes.expenseDenied;
+      type == CaseEventTypes.expenseDenied ||
+      type == CaseEventTypes.expenseRevised;
 
   bool get isScheduleLike =>
       type == 'exchange' ||

@@ -7,11 +7,15 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../design/design.dart';
+import '../../services/attorney_case_cards_scope.dart';
 import '../../services/attorney_case_priority.dart';
 import '../../services/attorney_client_card_loader.dart';
+import '../../services/attorney_messaging_service.dart';
 import '../../services/notification_service.dart';
 import '../enter_invite_code_screen.dart';
 import '../notifications_center_screen.dart';
+import 'attorney_evidence_search_picker.dart';
+import 'attorney_messages_screen.dart';
 import 'attorney_priority_badge.dart';
 import 'attorney_profile_screen.dart';
 import 'client_workspace_screen.dart';
@@ -191,13 +195,11 @@ class _AttorneyDashboardBodyState extends State<_AttorneyDashboardBody> {
 
   @override
   Widget build(BuildContext context) {
-    final rowKey = widget.rows.map((e) => e.id).join(',');
-
-    return FutureBuilder<List<AttorneyClientCardVm>>(
-      key: ValueKey('${rowKey}_$_pulse'),
-      future: AttorneyClientCardLoader.loadAll(widget.rows, widget.uid),
-      builder: (context, modelSnap) {
-        final models = modelSnap.data;
+    return AttorneyCaseCardsScope(
+      uid: widget.uid,
+      linkDocs: widget.rows,
+      refreshToken: _pulse,
+      builder: (context, models, loading, error) {
         return SafeArea(
           child: RefreshIndicator(
             color: PLDesign.primary,
@@ -217,15 +219,11 @@ class _AttorneyDashboardBodyState extends State<_AttorneyDashboardBody> {
                 const SliverToBoxAdapter(child: SizedBox(height: 6)),
                 const SliverToBoxAdapter(child: _TrustRibbon()),
                 const SliverToBoxAdapter(child: SizedBox(height: 18)),
-                if (models == null) ...[
+                if (loading && models.isEmpty) ...[
                   const SliverToBoxAdapter(
                     child: Padding(
-                      padding: EdgeInsets.fromLTRB(16, 32, 16, 80),
-                      child: Center(
-                        child: CircularProgressIndicator(
-                          color: PLDesign.primary,
-                        ),
-                      ),
+                      padding: EdgeInsets.fromLTRB(16, 16, 16, 80),
+                      child: CounselListSkeleton(rows: 5),
                     ),
                   ),
                 ] else ...[
@@ -739,6 +737,7 @@ class _DashboardQuickActionsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
     return SizedBox(
       height: 92,
       child: ListView(
@@ -746,6 +745,44 @@ class _DashboardQuickActionsRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         physics: const BouncingScrollPhysics(),
         children: [
+          if (uid != null)
+            StreamBuilder<int>(
+              stream: AttorneyMessagingService.watchActiveUrgentCount(uid),
+              builder: (context, snap) {
+                final urgent = snap.data ?? 0;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: _DashQuickChip(
+                    icon: Icons.send_outlined,
+                    label: urgent > 0 ? 'Messages ($urgent)' : 'Messages',
+                    subtitle: urgent > 0 ? 'Urgent to review' : 'Client one-way',
+                    accent: urgent > 0 ? const Color(0xffb91c1c) : PLDesign.primary,
+                    onTap: () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AttorneyMessagesScreen(),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: _DashQuickChip(
+                icon: Icons.send_outlined,
+                label: 'Messages',
+                subtitle: 'Client one-way',
+                accent: PLDesign.primary,
+                onTap: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AttorneyMessagesScreen(),
+                  ),
+                ),
+              ),
+            ),
           _DashQuickChip(
             icon: Icons.person_add_alt_1_rounded,
             label: 'Add client',
@@ -1425,6 +1462,18 @@ class _PremiumClientCard extends StatelessWidget {
                               ),
                               const SizedBox(height: 4),
                               Text(
+                                'Children: ${vm.childNamesLabel}',
+                                style: PLDesign.caption.copyWith(
+                                  color:
+                                      Colors.white.withValues(alpha: 0.72),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
                                 _lastActivityLabel(vm.lastActivityDisplay),
                                 style: PLDesign.caption.copyWith(
                                   color:
@@ -1759,7 +1808,7 @@ class _ActivityRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${vm.parentNamesLabel} · '
+                    '${vm.parentNamesLabel} · ${vm.childNamesLabel} · '
                     '${_lastActivityLabel(vm.lastActivityDisplay)}',
                     style: PLDesign.caption.copyWith(
                       color: Colors.white.withValues(alpha: 0.5),
@@ -1984,7 +2033,7 @@ Future<void> _openSearchSheet(BuildContext context, String uid) async {
   await _showPremiumSheet<void>(
     context: context,
     title: 'Search matters',
-    subtitle: 'Coming soon — full-text search across all client cases',
+    subtitle: 'Case-scoped evidence search — pick a matter, then ask Ryno',
     builder: (ctx) => Padding(
       padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
       child: Column(
@@ -1992,7 +2041,22 @@ Future<void> _openSearchSheet(BuildContext context, String uid) async {
           _SheetTile(
             icon: Icons.search_rounded,
             accent: PLDesign.primary,
-            title: 'Open notifications center',
+            title: 'Evidence search',
+            subtitle: 'Find messages with citations on a linked matter',
+            onTap: () {
+              Navigator.pop(ctx);
+              Navigator.push<void>(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const AttorneyEvidenceSearchPicker(),
+                ),
+              );
+            },
+          ),
+          _SheetTile(
+            icon: Icons.notifications_outlined,
+            accent: PLDesign.primary,
+            title: 'Notifications center',
             subtitle: 'Recent alerts across all matters',
             onTap: () {
               Navigator.pop(ctx);

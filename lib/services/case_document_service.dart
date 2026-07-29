@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -7,7 +7,9 @@ import 'package:firebase_storage/firebase_storage.dart';
 import '../models/case_document_category.dart';
 import '../models/case_event.dart';
 import '../models/user_role.dart';
+import 'attorney_case_access_service.dart';
 import 'counsel_access_policy.dart';
+import 'counsel_display_names.dart';
 import 'crashlytics_service.dart';
 import 'event_logger_service.dart';
 import 'notification_service.dart';
@@ -40,10 +42,23 @@ class CaseDocumentService {
     return role.isAttorney ? 'attorney' : 'parent';
   }
 
+  static String _guessContentType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
+    return 'application/octet-stream';
+  }
+
   /// Upload a PDF or image; [category] and [title] are required for the court-ready library.
+  ///
+  /// Uses [bytes] + [putData] so Flutter web (where [PlatformFile.path] is null) works.
+  /// Counsel uploads are rejected unless [caseId] is a linked client matter.
   static Future<String> uploadDocument({
     required String caseId,
-    required File file,
+    required Uint8List bytes,
     required String fileName,
     required CaseDocumentCategory category,
     required String title,
@@ -51,24 +66,35 @@ class CaseDocumentService {
   }) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Not signed in');
+    if (bytes.isEmpty) throw ArgumentError('File is empty');
+
+    final trimmedCaseId = caseId.trim();
+    if (trimmedCaseId.isEmpty) throw ArgumentError('Case is required');
 
     final uploaderRole = await _resolveUploaderRole();
     final trimmedTitle = title.trim();
     if (trimmedTitle.isEmpty) throw ArgumentError('Title is required');
 
     if (uploaderRole == 'attorney') {
-      final len = await file.length();
-      if (CounselAccessPolicy.fileExceedsAttorneyLimit(len)) {
+      final linked = await AttorneyCaseAccessService.attorneyHasAccess(
+        attorneyUid: user.uid,
+        caseId: trimmedCaseId,
+      );
+      if (!linked) throw const CounselCaseAccessException();
+      if (CounselAccessPolicy.fileExceedsAttorneyLimit(bytes.length)) {
         throw const CounselUploadLimitException();
       }
     }
 
-    final docRef = documentsCol(caseId).doc();
+    final docRef = documentsCol(trimmedCaseId).doc();
     final docId = docRef.id;
     final safeName = fileName.replaceAll(RegExp(r'[/\\]'), '_');
-    final storageRef = _storageRef(caseId, docId, safeName);
+    final storageRef = _storageRef(trimmedCaseId, docId, safeName);
 
-    await storageRef.putFile(file);
+    await storageRef.putData(
+      bytes,
+      SettableMetadata(contentType: _guessContentType(safeName)),
+    );
     final fileUrl = await storageRef.getDownloadURL();
 
     final noteStr = notes?.trim() ?? '';
@@ -77,7 +103,7 @@ class CaseDocumentService {
     // (`'coparent'` for parents, `'attorney'` for counsel).
     final canonicalRole = uploaderRole == 'attorney' ? 'attorney' : 'coparent';
     final payload = <String, dynamic>{
-      'caseId': caseId,
+      'caseId': trimmedCaseId,
       'fileUrl': fileUrl,
       'fileName': safeName,
       'title': trimmedTitle,
@@ -98,7 +124,7 @@ class CaseDocumentService {
 
     try {
       await EventLoggerService.logEventForActor(
-        caseId: caseId,
+        caseId: trimmedCaseId,
         type: CaseEventTypes.statusChange,
         title: 'Document uploaded',
         description: trimmedTitle,
@@ -113,17 +139,19 @@ class CaseDocumentService {
         },
       );
     } catch (e, st) {
-      await docRef.delete();
-      try {
-        await storageRef.delete();
-      } catch (_) {}
-      await CrashlyticsService.recordError(e, st, reason: 'document ledger rollback');
-      rethrow;
+      // Keep the library row + Storage object. Counsel uploads were previously
+      // wiped when ledger auth failed, which looked like "upload doesn't work"
+      // even after a successful file write.
+      await CrashlyticsService.recordError(
+        e,
+        st,
+        reason: 'document ledger write (document retained)',
+      );
     }
 
     try {
       await NotificationService.notifyCounselDocumentUploaded(
-        caseId: caseId,
+        caseId: trimmedCaseId,
         title: trimmedTitle,
         excludeUploaderUid:
             uploaderRole == 'attorney' ? user.uid : null,
@@ -174,20 +202,7 @@ class CaseDocumentService {
 
   /// Display name cache for uploader ids (best-effort).
   static Future<Map<String, String>> loadUploaderNames(Iterable<String> uids) async {
-    final out = <String, String>{};
-    for (final uid in uids.toSet()) {
-      final snap = await _db.collection('users').doc(uid).get();
-      final d = snap.data();
-      final dn = (d?['displayName'] ?? '').toString().trim();
-      if (dn.isNotEmpty) {
-        out[uid] = dn;
-        continue;
-      }
-      final fn = (d?['firstName'] ?? '').toString().trim();
-      final ln = (d?['lastName'] ?? '').toString().trim();
-      final full = '$fn $ln'.trim();
-      out[uid] = full.isNotEmpty ? full : uid;
-    }
-    return out;
+    // Never surface Firebase Auth UIDs as uploader labels (counsel professionalism).
+    return CounselDisplayNames.resolveMany(uids, fallback: 'Participant');
   }
 }

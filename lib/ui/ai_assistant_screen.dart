@@ -4,22 +4,40 @@ import 'package:provider/provider.dart';
 
 import '../design/design.dart';
 import '../providers/case_context.dart';
+import '../providers/locale_preference.dart';
 import '../services/ai_service.dart';
+import '../services/ryno_action_navigator.dart';
 
-/// In-app assistant: app help, case-aware analysis, and neutral guidance.
-/// Intent is determined automatically on the server (no visible “modes”).
+/// In-app assistant: task help, record lookup, and suggested in-app actions.
+/// Never legal or parenting advice (enforced server-side).
 class AiAssistantScreen extends StatefulWidget {
-  const AiAssistantScreen({super.key});
+  const AiAssistantScreen({
+    super.key,
+    this.caseIdOverride,
+    this.attorneyMode = false,
+  });
+
+  /// When set, used instead of [CaseContext] (attorney matter picker).
+  final String? caseIdOverride;
+  final bool attorneyMode;
 
   @override
   State<AiAssistantScreen> createState() => _AiAssistantScreenState();
 }
 
 class _ChatTurn {
-  _ChatTurn({required this.fromUser, required this.text});
+  _ChatTurn({
+    required this.fromUser,
+    required this.text,
+    this.aiRequestId,
+    this.actions = const [],
+  });
 
   final bool fromUser;
   final String text;
+  final String? aiRequestId;
+  final List<RynoSuggestedAction> actions;
+  bool feedbackSent = false;
 }
 
 class _AiAssistantScreenState extends State<AiAssistantScreen> {
@@ -28,8 +46,23 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   final List<_ChatTurn> _turns = [];
   bool _busy = false;
 
-  static const String _hint =
-      'Ask about your case, messages, or how to use the app...';
+  String get _hint => widget.attorneyMode
+      ? 'Ask Ryno to prep a hearing, find evidence, or finish a counsel task...'
+      : 'Ask Ryno to help finish any in-app task, find records, or navigate ParentLedger...';
+
+  List<(String, String)> get _starters => widget.attorneyMode
+      ? const [
+          ('Hearing prep', 'Prepare me for the next hearing on this matter.'),
+          ('Evidence', 'Help me find messages and timeline entries about exchanges.'),
+          ('Exhibit list', 'Build an exhibit checklist from documented expenses and messages.'),
+          ('Court package', 'How do I build and export a court package?'),
+        ]
+      : const [
+          ('Create expense', 'Walk me through creating an expense and attaching a receipt.'),
+          ('Pending expenses', 'Where do I review and respond to pending expenses?'),
+          ('Send message', 'Help me open Messages and draft a neutral logistics message.'),
+          ('Find anything', 'I need help finding something in the ParentLedger app.'),
+        ];
 
   MarkdownStyleSheet _markdownStyle(BuildContext context) {
     final base = MarkdownStyleSheet.fromTheme(Theme.of(context));
@@ -59,8 +92,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     });
   }
 
-  Future<void> _submit() async {
-    final q = _input.text.trim();
+  Future<void> _submit([String? preset]) async {
+    final q = (preset ?? _input.text).trim();
     if (q.isEmpty || _busy) return;
 
     FocusScope.of(context).unfocus();
@@ -71,14 +104,30 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     _input.clear();
     _scrollToBottom();
 
-    final caseCtx = context.read<CaseContext>();
-    final cid = caseCtx.caseId?.trim();
-    final caseIdArg = (cid != null && cid.isNotEmpty) ? cid : null;
+    final caseIdArg = _resolvedCaseId();
+    final localePrefs = context.read<LocalePreference>();
+    final languageTag = LocalePreference.languageTag(
+      Localizations.localeOf(context),
+      localePrefs.override,
+    );
 
     try {
-      final reply = await AiService.askSmartAssistant(q, caseId: caseIdArg);
+      final reply = await AiService.askSmartAssistant(
+        q,
+        caseId: caseIdArg,
+        locale: languageTag,
+      );
       if (!mounted) return;
-      setState(() => _turns.add(_ChatTurn(fromUser: false, text: reply)));
+      setState(
+        () => _turns.add(
+          _ChatTurn(
+            fromUser: false,
+            text: reply.text,
+            aiRequestId: reply.aiRequestId,
+            actions: reply.actions,
+          ),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -89,6 +138,36 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         setState(() => _busy = false);
         _scrollToBottom();
       }
+    }
+  }
+
+  String? _resolvedCaseId() {
+    final override = widget.caseIdOverride?.trim();
+    if (override != null && override.isNotEmpty) return override;
+    try {
+      final cid = context.read<CaseContext>().caseId?.trim();
+      if (cid != null && cid.isNotEmpty) return cid;
+    } catch (_) {
+      // Attorney portal may not provide CaseContext.
+    }
+    return null;
+  }
+
+  Future<void> _sendFeedback(_ChatTurn turn, String rating) async {
+    final id = turn.aiRequestId;
+    if (id == null || id.isEmpty || turn.feedbackSent) return;
+    try {
+      await AiService.submitRynoFeedback(aiRequestId: id, rating: rating);
+      if (!mounted) return;
+      setState(() => turn.feedbackSent = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Thanks — your feedback helps improve Ryno.')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not send feedback. Please try again.')),
+      );
     }
   }
 
@@ -104,7 +183,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     return Scaffold(
       backgroundColor: PLDesign.background,
       appBar: AppBar(
-        title: const Text('Assistant'),
+        title: Text(widget.attorneyMode ? 'Ask Ryno · Counsel' : 'Ask Ryno'),
         backgroundColor: PLDesign.surface,
         foregroundColor: PLDesign.textPrimary,
         elevation: 0,
@@ -115,10 +194,29 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Text(
-              'Answers may use your linked case when helpful. This is not legal advice.',
+              widget.attorneyMode
+                  ? 'Ryno · Powered by MGE AI. Hearing prep and matter tasks from documented records. '
+                      'Not legal advice — verify citations before use.'
+                  : 'Ryno · Powered by MGE AI. Helps you finish ParentLedger tasks and find records. '
+                      'Never legal or parenting advice.',
               style: PLDesign.caption.copyWith(color: PLDesign.textMuted, height: 1.35),
             ),
           ),
+          if (_turns.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final starter in _starters)
+                    ActionChip(
+                      label: Text(starter.$1),
+                      onPressed: _busy ? null : () => _submit(starter.$2),
+                    ),
+                ],
+              ),
+            ),
           Expanded(
             child: ListView.builder(
               controller: _scroll,
@@ -152,13 +250,58 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                       border: Border.all(color: PLDesign.border.withValues(alpha: 0.5)),
                       boxShadow: PLDesign.softShadow,
                     ),
-                    child: t.fromUser
-                        ? Text(t.text, style: PLDesign.body.copyWith(height: 1.35))
-                        : MarkdownBody(
-                            data: t.text,
-                            selectable: true,
-                            styleSheet: _markdownStyle(context),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        t.fromUser
+                            ? Text(t.text, style: PLDesign.body.copyWith(height: 1.35))
+                            : MarkdownBody(
+                                data: t.text,
+                                selectable: true,
+                                styleSheet: _markdownStyle(context),
+                              ),
+                        if (!t.fromUser && t.actions.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final action in t.actions)
+                                ActionChip(
+                                  avatar: const Icon(Icons.bolt, size: 16),
+                                  label: Text(action.label),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => RynoActionNavigator.open(
+                                            context,
+                                            action,
+                                            caseId: _resolvedCaseId(),
+                                          ),
+                                ),
+                            ],
                           ),
+                        ],
+                        if (!t.fromUser &&
+                            t.aiRequestId != null &&
+                            !t.feedbackSent) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              TextButton.icon(
+                                onPressed: () => _sendFeedback(t, 'helpful'),
+                                icon: const Icon(Icons.thumb_up_alt_outlined, size: 16),
+                                label: const Text('Helpful'),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => _sendFeedback(t, 'notHelpful'),
+                                icon: const Icon(Icons.thumb_down_alt_outlined, size: 16),
+                                label: const Text('Not helpful'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 );
               },
@@ -202,7 +345,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                     ),
                   ),
                   IconButton(
-                    onPressed: _busy ? null : _submit,
+                    onPressed: _busy ? null : () => _submit(),
                     icon: Icon(Icons.send_rounded, color: _busy ? PLDesign.textMuted : PLDesign.primary),
                   ),
                 ],

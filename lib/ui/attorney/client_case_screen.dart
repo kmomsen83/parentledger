@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
@@ -10,18 +12,26 @@ import '../../services/attorney_case_access_service.dart';
 import '../../services/attorney_case_priority.dart';
 import '../../services/attorney_case_status_service.dart';
 import '../../services/case_switcher_service.dart';
+import '../../services/child_service.dart';
 import '../../services/counsel_access_policy.dart';
+import '../../models/child_model.dart';
 import '../calendar_month_view_screen.dart';
 import '../case_insights_screen.dart';
 import '../case_unified_timeline_screen.dart';
 import '../compliance_report_screen.dart';
 import '../conversation_thread_screen.dart';
 import '../documents_library_screen.dart';
-import '../expenses_list_screen.dart';
+import '../finance/finance_nav.dart';
 import '../legal_export_center_screen.dart';
+import '../pdf_preview_screen.dart';
 import '../timeline_violations_screen.dart';
+import '../attorney_unpaid_expenses_screen.dart';
+import 'attorney_court_packet_sheet.dart';
+import 'attorney_evidence_search_sheet.dart';
 import 'attorney_export_case_sheet.dart';
 import 'attorney_priority_badge.dart';
+import 'attorney_team_screen.dart';
+import 'case_os_dashboard_tab.dart';
 
 /// Single-client counsel workspace: tabbed timeline, messages, documents, insights.
 ///
@@ -51,7 +61,7 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 6, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<CaseSwitcherService>().selectCase(widget.clientId);
@@ -150,15 +160,21 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
               ListTile(
                 leading: Icon(Icons.picture_as_pdf_outlined,
                     color: PLDesign.primary),
-                title: const Text('Preview & print'),
+                title: const Text('View PDF'),
                 subtitle: Text(
-                  'Print or save as PDF',
+                  'Review the bundle, then print or share',
                   style: PLDesign.caption.copyWith(color: PLDesign.textMuted),
                 ),
                 onTap: () async {
                   Navigator.of(ctx).pop();
-                  await Printing.layoutPdf(
-                    onLayout: (format) async => bytes,
+                  if (!mounted) return;
+                  await Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PDFPreviewScreen(
+                        initialBytes: bytes,
+                        title: 'Case bundle',
+                      ),
+                    ),
                   );
                 },
               ),
@@ -333,6 +349,7 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
                 fontSize: 13,
               ),
               tabs: const [
+                Tab(text: 'Dashboard'),
                 Tab(text: 'Timeline'),
                 Tab(text: 'Messages'),
                 Tab(text: 'Documents'),
@@ -418,7 +435,7 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
                               ),
                             ),
                             child: Text(
-                              'Attorney Access',
+                              'Attorney Access · Free Pro',
                               style: PLDesign.caption.copyWith(
                                 color: PLDesign.primary,
                                 fontWeight: FontWeight.w800,
@@ -429,6 +446,69 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
                           ),
                         ],
                       ),
+                      const SizedBox(height: 12),
+                      StreamBuilder<List<ChildModel>>(
+                        stream: ChildService.watchChildren(widget.clientId),
+                        builder: (context, childSnap) {
+                          final children = childSnap.data ?? const <ChildModel>[];
+                          final names = children
+                              .map((c) => c.name.trim())
+                              .where((n) => n.isNotEmpty)
+                              .toList();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Children on this case',
+                                style: PLDesign.caption.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: PLDesign.textMuted,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              if (names.isEmpty)
+                                Text(
+                                  childSnap.connectionState ==
+                                          ConnectionState.waiting
+                                      ? 'Loading children…'
+                                      : 'No children listed on this matter yet.',
+                                  style: PLDesign.caption.copyWith(height: 1.35),
+                                )
+                              else
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: names
+                                      .map(
+                                        (n) => Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: PLDesign.surface,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: PLDesign.border,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            n,
+                                            style: PLDesign.caption.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: PLDesign.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -438,21 +518,37 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
                   controller: _tabController,
                   physics: const BouncingScrollPhysics(),
                   children: [
-                    CaseUnifiedTimelineScreen(
-                      caseId: widget.clientId,
-                      embedInParent: true,
+                    _KeepAliveTab(
+                      child: CaseOsDashboardTab(
+                        caseId: widget.clientId,
+                        onOpenTab: (i) => _tabController.animateTo(i),
+                      ),
                     ),
-                    ConversationThreadScreen(
-                      title: 'Messages',
-                      caseId: widget.clientId,
-                      embedInParent: true,
+                    _KeepAliveTab(
+                      child: CaseUnifiedTimelineScreen(
+                        caseId: widget.clientId,
+                        embedInParent: true,
+                      ),
                     ),
-                    DocumentsLibraryScreen(
-                      caseId: widget.clientId,
-                      embedInParent: true,
+                    _KeepAliveTab(
+                      child: ConversationThreadScreen(
+                        title: 'Messages',
+                        caseId: widget.clientId,
+                        embedInParent: true,
+                      ),
                     ),
-                    _ClientInsightsTab(caseId: widget.clientId),
-                    _AttorneyMatterToolsTab(caseId: widget.clientId),
+                    _KeepAliveTab(
+                      child: DocumentsLibraryScreen(
+                        caseId: widget.clientId,
+                        embedInParent: true,
+                      ),
+                    ),
+                    _KeepAliveTab(
+                      child: _ClientInsightsTab(caseId: widget.clientId),
+                    ),
+                    _KeepAliveTab(
+                      child: _AttorneyMatterToolsTab(caseId: widget.clientId),
+                    ),
                   ],
                 ),
               ),
@@ -461,6 +557,27 @@ class _ClientCaseScreenState extends State<ClientCaseScreen>
         );
       },
     );
+  }
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
@@ -488,6 +605,30 @@ class _AttorneyMatterToolsTab extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         _MatterToolRow(
+          icon: Icons.groups_outlined,
+          title: 'Case team',
+          subtitle: 'Invite co-counsel or legal staff',
+          onTap: () => AttorneyTeamScreen.open(context, caseId: caseId),
+        ),
+        _MatterToolRow(
+          icon: Icons.search_rounded,
+          title: 'Evidence search',
+          subtitle: 'Cited message search (Ryno)',
+          onTap: () => AttorneyEvidenceSearchSheet.open(
+            context,
+            caseId: caseId,
+          ),
+        ),
+        _MatterToolRow(
+          icon: Icons.gavel_outlined,
+          title: 'Court package',
+          subtitle: 'Prepare grounded packet from records',
+          onTap: () => AttorneyCourtPacketSheet.open(
+            context,
+            caseId: caseId,
+          ),
+        ),
+        _MatterToolRow(
           icon: Icons.calendar_month_rounded,
           title: 'Calendar',
           subtitle: 'Custody schedule & events',
@@ -502,10 +643,16 @@ class _AttorneyMatterToolsTab extends StatelessWidget {
           icon: Icons.receipt_long_rounded,
           title: 'Expenses & reimbursements',
           subtitle: 'Shared ledger for this matter',
+          onTap: () => unawaited(FinanceNav.openExpensesHub(context)),
+        ),
+        _MatterToolRow(
+          icon: Icons.payments_outlined,
+          title: 'Unpaid expenses review',
+          subtitle: 'Counsel read-only payment queue',
           onTap: () => Navigator.push<void>(
             context,
             MaterialPageRoute<void>(
-              builder: (_) => const ExpensesListScreen(),
+              builder: (_) => AttorneyUnpaidExpensesScreen(caseId: caseId),
             ),
           ),
         ),

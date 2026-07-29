@@ -18,7 +18,7 @@ class TimelineActor {
   static String _nameFromUserDoc(Map<String, dynamic>? d) {
     if (d == null) return '';
     final dn = (d['displayName'] ?? '').toString().trim();
-    if (dn.isNotEmpty) return dn;
+    if (dn.isNotEmpty && !_looksLikeUid(dn)) return dn;
     final fn = (d['firstName'] ?? '').toString().trim();
     final ln = (d['lastName'] ?? '').toString().trim();
     final full = '$fn $ln'.trim();
@@ -48,12 +48,19 @@ class TimelineActor {
         await FirebaseFirestore.instance.collection('users').doc(uid).get();
     final d = snap.data();
     var name = _nameFromUserDoc(d);
-    if (name.isEmpty) name = 'Participant';
+    if (name.isEmpty || _looksLikeUid(name)) name = 'Participant';
     return TimelineActor(
       uid: uid,
       fullName: name,
       roleLabel: _roleLabelFromUserDoc(d),
     );
+  }
+
+  static bool _looksLikeUid(String value) {
+    final v = value.trim();
+    if (v.length < 20 || v.length > 36) return false;
+    if (v.contains(' ') || v.contains('@')) return false;
+    return RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(v);
   }
 
   /// Loads all [uids] in parallel; missing docs still yield a stable label.

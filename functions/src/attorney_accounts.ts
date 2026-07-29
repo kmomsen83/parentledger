@@ -8,6 +8,7 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 
 import { db } from "./firebase_init";
 import { requireAuthUid } from "./callable_auth";
+import { provisionOrganizationForCaller } from "./legaltech/exhibits/org_membership";
 
 export const COUNSEL_FLAGS = {
   counselWorkspace: true,
@@ -62,10 +63,12 @@ export const registerAttorneyAccount = onCall(async (request) => {
       uid,
       firstName,
       lastName,
+      fullName: `${firstName} ${lastName}`.trim(),
       firmName: firmName || null,
       barNumber: barNumber || null,
       email: authEmail || null,
       attorneyEmail: authEmail || null,
+      workEmail: authEmail || null,
       phone: authPhone,
       role: "attorney",
       accountType: "attorney",
@@ -75,11 +78,35 @@ export const registerAttorneyAccount = onCall(async (request) => {
       subscriptionTier: "attorney_pro",
       subscriptionStatus: "active",
       entitlementFlags: COUNSEL_FLAGS,
+      // Self-serve counsel starts unverified; admin review via submitAttorneyVerification.
+      verificationStatus: existing["verificationStatus"] ?? "notSubmitted",
+      barStatus: existing["barStatus"] ?? "unverified",
+      accountStatus: existing["accountStatus"] ?? "active",
+      schemaVersion: 1,
       ...(snap.exists ? {} : { createdAt: FieldValue.serverTimestamp() }),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }
   );
 
-  return { ok: true, role: "attorney" };
+  // When the signup form includes a firm name, provision the workspace immediately
+  // so counsel is not blocked on a separate Create firm step.
+  let organizationId: string | null =
+    String(existing["organizationId"] ?? "").trim() || null;
+  if (firmName && !organizationId) {
+    try {
+      const org = await provisionOrganizationForCaller({
+        request,
+        displayName: firmName,
+      });
+      organizationId = String(org["organizationId"] ?? "").trim() || null;
+    } catch (err) {
+      console.error("registerAttorneyAccount org provision failed", {
+        uid,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return { ok: true, role: "attorney", organizationId };
 });

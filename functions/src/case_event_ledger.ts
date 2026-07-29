@@ -48,6 +48,7 @@ export const LEDGER_EVENT_TYPES = new Set([
   "expense_created",
   "expense_approved",
   "expense_denied",
+  "expense_revised",
   "schedule_created",
   "schedule_updated",
   "invite_sent",
@@ -82,14 +83,37 @@ export async function assertCaseMember(caseId: string, uid: string): Promise<voi
     return;
   }
 
-  const linkSnap = await firestore().collection("caseMembers").doc(`${caseId}_${uid}`).get();
+  // Parallelize legacy/link fallbacks (serial reads added hundreds of ms for counsel).
+  const [linkSnap, userSnap, attorneyCaseLink, attorneyCaseByField] = await Promise.all([
+    firestore().collection("caseMembers").doc(`${caseId}_${uid}`).get(),
+    firestore().collection("users").doc(uid).get(),
+    firestore().collection("users").doc(uid).collection("cases").doc(caseId).get(),
+    firestore()
+      .collection("users")
+      .doc(uid)
+      .collection("cases")
+      .where("caseId", "==", caseId)
+      .limit(1)
+      .get(),
+  ]);
+
   if (linkSnap.exists) {
     return;
   }
 
-  const userSnap = await firestore().collection("users").doc(uid).get();
   const userCaseId = userSnap.data()?.caseId as string | undefined;
   if (userCaseId === caseId) {
+    return;
+  }
+
+  // Linked counsel may only have `users/{uid}/cases/{caseId}` (and not yet be on
+  // memberIds / caseMembers for older links). Align with Firestore isAttorneyLinkedToCase.
+  if (attorneyCaseLink.exists) {
+    return;
+  }
+
+  // Older/migrated links may use a random doc id with `caseId` field set.
+  if (!attorneyCaseByField.empty) {
     return;
   }
 

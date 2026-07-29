@@ -4,7 +4,7 @@ import '../../design/design.dart';
 import '../calendar_month_view_screen.dart';
 import '../dashboard_screen.dart';
 import '../documents_library_screen.dart';
-import '../expenses_list_screen.dart';
+import '../finance/finance_expenses_hub_screen.dart';
 import '../help_center_screen.dart';
 import '../messages_inbox_screen.dart';
 import '../profile_screen.dart';
@@ -40,7 +40,7 @@ class _WebParentPortalState extends State<WebParentPortal> {
       child: _framed(switch (_section) {
         'calendar' => const CalendarMonthViewScreen(),
         'messages' => const MessagesInboxScreen(),
-        'expenses' => const ExpensesListScreen(),
+        'expenses' => const FinanceExpensesHubScreen(),
         'documents' => const DocumentsLibraryScreen(),
         'profile' => const ProfileScreen(),
         'help' => const HelpCenterScreen(),

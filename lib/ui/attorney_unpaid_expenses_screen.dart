@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../design/design.dart';
 import '../services/case_expense_service.dart';
+import 'attorney/attorney_batch_payments_panel.dart';
 
 class AttorneyUnpaidExpensesScreen extends StatelessWidget {
   const AttorneyUnpaidExpensesScreen({
@@ -32,7 +33,7 @@ class AttorneyUnpaidExpensesScreen extends StatelessWidget {
           if (snap.hasError) {
             return Center(
               child: Text(
-                '${snap.error}',
+                'Could not load unpaid expenses for this matter.',
                 style: PLDesign.body.copyWith(color: PLDesign.danger),
               ),
             );
@@ -46,67 +47,67 @@ class AttorneyUnpaidExpensesScreen extends StatelessWidget {
             return !paid;
           }).toList();
 
-          if (unpaid.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
+          return ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              AttorneyBatchPaymentsPanel(caseId: caseId),
+              const SizedBox(height: 16),
+              Text('Unpaid expenses', style: PLDesign.sectionTitle),
+              const SizedBox(height: 10),
+              if (unpaid.isEmpty)
+                Text(
                   'No unpaid expenses in the current case record.',
                   style: PLDesign.body.copyWith(height: 1.35),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
+                )
+              else
+                ...unpaid.map((doc) {
+                  final m = doc.data();
+                  final desc = (m['description'] ?? m['title'] ?? '').toString();
+                  final a = m['amount'];
+                  final amt =
+                      a is num ? a.toDouble() : double.tryParse('$a') ?? 0.0;
+                  final created = m['createdAt'];
+                  String when = '—';
+                  if (created is Timestamp) when = df.format(created.toDate());
 
-          return ListView.separated(
-            padding: const EdgeInsets.all(20),
-            itemCount: unpaid.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, i) {
-              final doc = unpaid[i];
-              final m = doc.data();
-              final desc = (m['description'] ?? '').toString();
-              final a = m['amount'];
-              final amt = a is num ? a.toDouble() : double.tryParse('$a') ?? 0.0;
-              final created = m['createdAt'];
-              String when = '—';
-              if (created is Timestamp) when = df.format(created.toDate());
-
-              return Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: PLDesign.card,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: PLDesign.border),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: PLDesign.card,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: PLDesign.border),
+                      ),
+                      child: Row(
                         children: [
-                          Text(
-                            desc.isEmpty ? 'Expense' : desc,
-                            style: PLDesign.body.copyWith(
-                              fontWeight: FontWeight.w600,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  desc.isEmpty ? 'Expense' : desc,
+                                  style: PLDesign.body.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text('Recorded $when', style: PLDesign.caption),
+                              ],
                             ),
                           ),
-                          Text('Recorded $when', style: PLDesign.caption),
+                          Text(
+                            '\$${amt.toStringAsFixed(2)}',
+                            style: PLDesign.body.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: PLDesign.warning,
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                    Text(
-                      '\$${amt.toStringAsFixed(2)}',
-                      style: PLDesign.body.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: PLDesign.warning,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
+                  );
+                }),
+            ],
           );
         },
       ),

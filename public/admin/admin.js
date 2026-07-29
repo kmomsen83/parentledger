@@ -34,6 +34,11 @@ const statsBar = $("#stats-bar");
 const connBadge = $("#connection-badge");
 const adminInvitesEl = $("#admin-invites-list");
 const adminTeamEl = $("#admin-team-list");
+const attorneyListEl = $("#attorney-list");
+const aiopsStatsEl = $("#aiops-stats");
+const aiopsBreakdownEl = $("#aiops-breakdown");
+const aiopsRecentEl = $("#aiops-recent");
+const aiopsPricingEl = $("#aiops-pricing");
 
 function getPendingInviteTokenFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -124,11 +129,58 @@ function setConnectionBadge(ok, detail = "") {
 
 function tierBadge(user) {
   const role = String(user.role || "parent").toLowerCase();
-  if (role === "attorney") return '<span class="status status--attorney">Attorney</span>';
-  if (user.isPremium || user.accessLevel === "lifetime" || user.accessLevel === "subscription") {
-    return '<span class="status status--premium">Premium</span>';
+  const tier = String(user.subscriptionTier || "free").toLowerCase();
+  if (role === "attorney" || tier === "attorney_pro" || user.accessLevel === "attorney") {
+    return '<span class="status status--attorney">Counsel Pro</span>';
+  }
+  if (
+    user.isPremium ||
+    tier === "pro" ||
+    tier === "parent_pro" ||
+    user.accessLevel === "lifetime" ||
+    user.accessLevel === "subscription"
+  ) {
+    return '<span class="status status--premium">ParentLedger Pro</span>';
   }
   return '<span class="status status--free">Free</span>';
+}
+
+function productTierLabel(user) {
+  const role = String(user.role || "parent").toLowerCase();
+  const tier = String(user.subscriptionTier || "free").toLowerCase();
+  if (role === "attorney" || tier === "attorney_pro") {
+    return "Counsel Pro (complimentary)";
+  }
+  if (tier === "pro" || tier === "parent_pro") {
+    if (user.accessLevel === "lifetime") return "ParentLedger Pro · lifetime";
+    return "ParentLedger Pro";
+  }
+  return tier || "free";
+}
+
+function entitlementFlagsHtml(flags) {
+  if (!flags || typeof flags !== "object") return "—";
+  const entries = Object.entries(flags).filter(([, v]) => typeof v === "boolean");
+  if (!entries.length) return "—";
+  return entries
+    .map(
+      ([k, v]) =>
+        `<span class="status ${v ? "status--premium" : "status--free"}" style="margin:2px">${k}: ${v ? "on" : "off"}</span>`
+    )
+    .join(" ");
+}
+
+function verificationBadge(status) {
+  const s = String(status || "notSubmitted");
+  const cls =
+    s === "approved"
+      ? "status--premium"
+      : s === "pending"
+        ? "status--attorney"
+        : s === "suspended" || s === "rejected"
+          ? "status--danger"
+          : "status--free";
+  return `<span class="status ${cls}">${s}</span>`;
 }
 
 function formatTs(value) {
@@ -255,6 +307,48 @@ async function verifyPhoneCode() {
   }
 }
 
+/** Firebase Auth requires an email identifier; usernames map privately to this pattern. */
+function usernameToAuthEmail(username) {
+  const value = (username || "").trim().toLowerCase();
+  if (!value || value.includes("@") || !/^[a-z0-9._-]{3,32}$/.test(value)) return "";
+  return `${value}@admin.parentledger.local`;
+}
+
+function usernameAuthErrorMessage(err) {
+  const code = err?.code || "";
+  if (code.includes("user-not-found") || code.includes("wrong-password") || code.includes("invalid-credential")) {
+    return "Invalid username or password.";
+  }
+  if (code.includes("too-many-requests")) {
+    return "Too many sign-in attempts. Try again later.";
+  }
+  if (code.includes("user-disabled")) {
+    return "This admin account is disabled.";
+  }
+  if (code.includes("operation-not-allowed")) {
+    return "Username/password sign-in is not enabled for this project.";
+  }
+  return err?.message || "Sign-in failed.";
+}
+
+async function signInWithUsernamePassword(event) {
+  if (event) event.preventDefault();
+  const username = ($("#admin-username")?.value || "").trim();
+  const password = $("#admin-password")?.value || "";
+  const authEmail = usernameToAuthEmail(username);
+  if (!authEmail || !password) {
+    setStatus("Enter your username and password.", true);
+    return;
+  }
+  setStatus("Signing in…");
+  try {
+    await auth.signInWithEmailAndPassword(authEmail, password);
+    setStatus("");
+  } catch (err) {
+    setStatus(usernameAuthErrorMessage(err), true);
+  }
+}
+
 async function signOut() {
   await auth.signOut();
   selectedUid = null;
@@ -341,7 +435,9 @@ async function loadDashboardStats() {
       <div class="stat"><span class="stat__val">${data.totalUsers ?? "—"}</span><span class="stat__lbl">Total users</span></div>
       <div class="stat"><span class="stat__val">${data.parentUsers ?? "—"}</span><span class="stat__lbl">Parents</span></div>
       <div class="stat"><span class="stat__val">${data.attorneyUsers ?? "—"}</span><span class="stat__lbl">Attorneys</span></div>
-      <div class="stat"><span class="stat__val">${data.premiumUsers ?? "—"}</span><span class="stat__lbl">Premium</span></div>
+      <div class="stat"><span class="stat__val">${data.pendingAttorneyVerifications ?? "—"}</span><span class="stat__lbl">Pending verify</span></div>
+      <div class="stat"><span class="stat__val">${data.parentProUsers ?? data.premiumUsers ?? "—"}</span><span class="stat__lbl">ParentLedger Pro</span></div>
+      <div class="stat"><span class="stat__val">${data.counselProUsers ?? "—"}</span><span class="stat__lbl">Counsel Pro</span></div>
     `;
   } catch {
     statsBar.innerHTML = `<p class="meta" style="margin:0;padding:12px 20px;">Dashboard stats unavailable — functions may need deploy.</p>`;
@@ -384,9 +480,11 @@ function renderDetail(payload) {
   const attorneys = conn.attorneys || [];
   const pendingInvites = conn.pendingInvites || [];
   const attorneyClientCases = conn.attorneyClientCases || [];
+  const attorneyClientInvitations = conn.attorneyClientInvitations || [];
   const linkedCases = conn.linkedCases || [];
   const resolvedCaseIds = u.resolvedCaseIds || (u.caseId ? [u.caseId] : []);
   const smsPhone = u.phone || a.phoneNumber || "";
+  const isAttorney = String(u.role || "").toLowerCase() === "attorney";
   selectedUid = u.uid;
   document.querySelectorAll(".user-list li").forEach((li) => {
     li.classList.toggle("is-active", li.dataset.uid === selectedUid);
@@ -402,12 +500,21 @@ function renderDetail(payload) {
         <dt>Email</dt><dd>${u.email || a.email || "—"}</dd>
         <dt>Phone</dt><dd>${u.phone || a.phoneNumber || "—"}</dd>
         <dt>Role</dt><dd>${u.role || "parent"}</dd>
-        <dt>Tier</dt><dd>${u.subscriptionTier || "free"}</dd>
+        <dt>Product</dt><dd>${productTierLabel(u)}</dd>
+        <dt>Tier (raw)</dt><dd>${u.subscriptionTier || "free"}</dd>
         <dt>Access</dt><dd>${u.accessLevel || "free"}</dd>
         <dt>Status</dt><dd>${u.subscriptionStatus || "—"}</dd>
-        <dt>Premium source</dt><dd>${premiumSourceLabel(u)}</dd>
-        <dt>Signup trial used</dt><dd>${u.freeTrialUsed ? '<span class="status status--free">Yes — intro month consumed</span>' : '<span class="status status--premium">No — trial still available</span>'}</dd>
-        <dt>Expires</dt><dd>${formatTs(u.premiumExpiresAt)}</dd>
+        <dt>Premium source</dt><dd>${isAttorney ? "n/a (Counsel Pro is complimentary — no RevenueCat)" : premiumSourceLabel(u)}</dd>
+        <dt>Entitlements</dt><dd>${entitlementFlagsHtml(u.entitlementFlags)}</dd>
+        <dt>Signup trial used</dt><dd>${
+          isAttorney
+            ? "—"
+            : u.freeTrialUsed
+              ? '<span class="status status--free">Yes — intro month consumed</span>'
+              : '<span class="status status--premium">No — trial still available</span>'
+        }</dd>
+        <dt>Expires</dt><dd>${isAttorney ? "—" : formatTs(u.premiumExpiresAt)}</dd>
+        ${u.rcLastEventType ? `<dt>Last RC event</dt><dd>${u.rcLastEventType}</dd>` : ""}
         ${u.adminGrantNote ? `<dt>Admin note</dt><dd>${u.adminGrantNote}</dd>` : ""}
         <dt>Admin claim</dt><dd>${isAdmin ? "Yes" : "No"}</dd>
         <dt>Case ID</dt><dd>${u.caseId || "—"}</dd>
@@ -415,10 +522,58 @@ function renderDetail(payload) {
         <dt>Co-parent linked</dt><dd>${coParents.length ? `Yes (${coParents.length})` : "No"}</dd>
         <dt>Attorney linked</dt><dd>${attorneys.length ? `Yes (${attorneys.length})` : "No"}</dd>
         <dt>Onboarding</dt><dd>${u.onboardingStep || "—"}</dd>
+        <dt>Phone push tokens</dt><dd>${
+          u.fcmTokenCount != null
+            ? `${u.fcmTokenCount} device(s)${u.fcmPlatform ? ` · ${u.fcmPlatform}` : ""}`
+            : "—"
+        }</dd>
+        <dt>Push token updated</dt><dd>${formatTs(u.fcmTokenUpdatedAt)}</dd>
         <dt>Auth disabled</dt><dd>${a.disabled ? "Yes" : "No"}</dd>
         <dt>Last sign-in</dt><dd>${a.lastSignInTime || "—"}</dd>
+        ${
+          isAttorney
+            ? `<dt>Verification</dt><dd>${verificationBadge(u.verificationStatus || "notSubmitted")}</dd>
+               <dt>Account status</dt><dd>${u.accountStatus || "active"}</dd>
+               <dt>Firm</dt><dd>${u.firmName || "—"}</dd>
+               <dt>Organization ID</dt><dd>${u.organizationId || "—"}</dd>
+               <dt>Bar # / state</dt><dd>${u.barNumber || "—"} / ${u.barState || "—"}</dd>`
+            : ""
+        }
       </dl>
     </div>
+
+    ${
+      isAttorney
+        ? `<div class="card">
+      <h2>Attorney verification</h2>
+      <p class="meta" style="margin-top:0">
+        Manual administrator review — not automatic. Approving marks counsel verified for the portal.
+      </p>
+      <dl class="kv">
+        <dt>Status</dt><dd>${verificationBadge(u.verificationStatus || "notSubmitted")}</dd>
+        <dt>Full name</dt><dd>${u.fullName || [u.firstName, u.lastName].filter(Boolean).join(" ") || "—"}</dd>
+        <dt>Firm</dt><dd>${u.firmName || "—"}</dd>
+        <dt>Work email</dt><dd>${u.workEmail || u.email || "—"}</dd>
+        <dt>Work phone</dt><dd>${u.workPhone || u.phone || "—"}</dd>
+        <dt>Office</dt><dd>${u.officeAddress || "—"}</dd>
+        <dt>Bar number</dt><dd>${u.barNumber || "—"}</dd>
+        <dt>Bar state</dt><dd>${u.barState || "—"}</dd>
+        <dt>Bar status</dt><dd>${u.barStatus || "—"}</dd>
+        <dt>Submitted</dt><dd>${formatTs(u.verificationSubmittedAt)}</dd>
+        <dt>Reviewed</dt><dd>${formatTs(u.verificationReviewedAt)}</dd>
+        <dt>Reviewer</dt><dd>${u.verificationReviewedBy || "—"}</dd>
+        ${u.verificationNotes ? `<dt>Notes</dt><dd>${u.verificationNotes}</dd>` : ""}
+      </dl>
+      <label for="verify-note">Review note</label>
+      <textarea id="verify-note" placeholder="Reason for approve / reject / suspend"></textarea>
+      <div class="btn-row">
+        <button class="btn btn--ok" data-action="verify_approve" type="button">Approve</button>
+        <button class="btn btn--ghost" data-action="verify_reject" type="button">Reject</button>
+        <button class="btn btn--danger" data-action="verify_suspend" type="button">Suspend</button>
+      </div>
+    </div>`
+        : ""
+    }
 
     <div class="card">
       <h2>Connections</h2>
@@ -468,6 +623,12 @@ function renderDetail(payload) {
                         <strong>${inv.type}</strong> · ${inv.role || "coparent"}
                         <div class="meta">${inv.toPhone || inv.recipientPhone || inv.toEmail || inv.id}</div>
                         <div class="meta">Status: ${inv.status} · Expires: ${formatTs(inv.expiresAt)}</div>
+                        <div class="btn-row" style="margin-top:8px">
+                          <button class="btn btn--danger" type="button"
+                            data-action="revoke_invite"
+                            data-invite-id="${inv.id}"
+                            data-invite-type="${inv.type || ""}">Revoke invite</button>
+                        </div>
                       </li>`
                  )
                  .join("")}
@@ -484,17 +645,77 @@ function renderDetail(payload) {
                    (c) =>
                      `<li class="conn-row">
                         <strong>Case ${c.caseId}</strong>
-                        <div class="meta">Clients: ${
+                        <div class="meta">Status: ${c.accessStatus || c.status || "active"} · Clients: ${
                           (c.clients || [])
                             .map((cl) => memberName(cl))
                             .join(", ") || "—"
                         }</div>
+                        <div class="btn-row" style="margin-top:8px">
+                          <button class="btn btn--danger" type="button"
+                            data-action="unlink_attorney_case"
+                            data-case-id="${c.caseId}">Revoke access</button>
+                          ${(c.clients || [])
+                            .map(
+                              (cl) =>
+                                `<button class="btn btn--ghost" type="button" data-load-uid="${cl.uid}">Open ${memberName(cl)}</button>`
+                            )
+                            .join("")}
+                        </div>
                       </li>`
                  )
                  .join("")}
              </ul>`
           : ""
       }
+
+      ${
+        attorneyClientInvitations.length
+          ? `<h3 class="conn-heading">Client invitations</h3>
+             <ul class="conn-list">
+               ${attorneyClientInvitations
+                 .map(
+                   (inv) =>
+                     `<li class="conn-row">
+                        <strong>${inv.intendedClientEmail || inv.intendedClientPhone || inv.invitationId}</strong>
+                        <div class="meta">${inv.accessStatus || "—"} · Case: ${inv.familyId || "—"} · ${formatTs(inv.createdAt)}</div>
+                        ${
+                          inv.accessStatus === "pendingClientApproval"
+                            ? `<div class="btn-row" style="margin-top:8px">
+                                <button class="btn btn--danger" type="button"
+                                  data-action="cancel_attorney_invite"
+                                  data-invitation-id="${inv.invitationId}">Cancel invitation</button>
+                              </div>`
+                            : ""
+                        }
+                      </li>`
+                 )
+                 .join("")}
+             </ul>`
+          : ""
+      }
+    </div>
+
+    <div class="card">
+      <h2>Phone notifications (iOS / Android)</h2>
+      <p class="meta" style="margin-top:0">
+        Devices register FCM tokens when the ParentLedger app is open and notification permission is allowed.
+        Sends a real push to registered phones — use to verify APNs / FCM wiring.
+      </p>
+      <div class="btn-row">
+        <button class="btn btn--ghost" data-action="push_status" type="button">Refresh push status</button>
+        <button class="btn btn--primary" data-action="push_test" type="button">Send test push</button>
+        <button class="btn btn--danger" data-action="clear_fcm" type="button">Clear FCM tokens</button>
+      </div>
+      <div id="push-status-box" class="meta" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Stripe Connect (reimbursements)</h2>
+      <p class="meta" style="margin-top:0">Payee payment account used for co-parent reimbursement payouts.</p>
+      <div class="btn-row">
+        <button class="btn btn--ghost" data-action="payment_account" type="button">Load payment account</button>
+      </div>
+      <div id="payment-account-box" class="meta" style="margin-top:10px"></div>
     </div>
 
     <div class="card">
@@ -511,32 +732,41 @@ function renderDetail(payload) {
     </div>
 
     <div class="card">
-      <h2>Subscription actions</h2>
+      <h2>Upgrade actions</h2>
       <p class="meta" style="margin-top:0">
-        <strong>Admin grants never charge the customer.</strong> Lifetime and free-month buttons only update Firestore —
-        no App Store or Play subscription is created. If they already have an active store subscription, that billing
-        is separate (check Premium source).
-      </p>
-      <p class="meta">
-        Store refunds (Apple / Google) are processed in App Store Connect or Play Console.
-        Use these to comp access or record refunds in the audit log.
+        <strong>Admin grants never charge the customer.</strong>
+        ParentLedger Pro comps update Firestore only (no App Store / Play charge).
+        Counsel Pro is always complimentary — attorneys never pay via RevenueCat.
+        Stripe is for reimbursement payments, not subscriptions.
       </p>
       <label for="action-note">Admin note (optional)</label>
       <textarea id="action-note" placeholder="Reason for grant, revoke, or refund record"></textarea>
-      <div class="btn-row">
-        <button class="btn btn--ok" data-action="grant_lifetime">Grant lifetime</button>
-        <button class="btn btn--ok" data-action="grant_month">Free month</button>
-        <button class="btn btn--ok" data-action="grant_attorney">Attorney Pro</button>
-        <button class="btn btn--danger" data-action="revoke">Revoke premium</button>
+      ${
+        isAttorney
+          ? `<div class="btn-row">
+        <button class="btn btn--ok" data-action="grant_attorney">Ensure Counsel Pro</button>
+        <button class="btn btn--ok" data-action="grant_attorney_firm">Ensure Counsel Pro + firm workspace</button>
+        <button class="btn btn--danger" data-action="revoke_counsel">Revoke Counsel → parent free</button>
+      </div>
+      <p class="meta">Parent Pro lifetime / free-month / revoke are hidden for counsel accounts.</p>`
+          : `<div class="btn-row">
+        <button class="btn btn--ok" data-action="grant_lifetime">Grant ParentLedger Pro lifetime</button>
+        <button class="btn btn--ok" data-action="grant_month">Grant ParentLedger Pro free month</button>
+        <button class="btn btn--danger" data-action="revoke">Revoke ParentLedger Pro</button>
       </div>
       <div class="btn-row">
+        <button class="btn btn--ok" data-action="grant_attorney">Convert → Counsel Pro</button>
+        <button class="btn btn--ghost" data-action="reset_trial">Reset signup trial</button>
         <button class="btn btn--ghost" data-action="refund_record">Record refund + comp month</button>
+      </div>
+      <label for="expiry-date" style="margin-top:14px">Custom ParentLedger Pro expiry</label>
+      <input id="expiry-date" type="datetime-local" />
+      <button class="btn btn--ghost" data-action="set_expiry" type="button">Set expiry date</button>`
+      }
+      <div class="btn-row" style="margin-top:12px">
         <button class="btn btn--danger" data-action="disable">Disable account</button>
         <button class="btn btn--ghost" data-action="enable">Re-enable account</button>
       </div>
-      <label for="expiry-date" style="margin-top:14px">Custom premium expiry</label>
-      <input id="expiry-date" type="datetime-local" />
-      <button class="btn btn--ghost" data-action="set_expiry" type="button">Set expiry date</button>
     </div>
 
     <div class="card">
@@ -594,7 +824,14 @@ function renderDetail(payload) {
   `;
 
   detailEl.querySelectorAll("[data-action]").forEach((btn) => {
-    btn.addEventListener("click", () => runAction(btn.dataset.action));
+    btn.addEventListener("click", () =>
+      runAction(btn.dataset.action, {
+        caseId: btn.dataset.caseId || "",
+        inviteId: btn.dataset.inviteId || "",
+        inviteType: btn.dataset.inviteType || "",
+        invitationId: btn.dataset.invitationId || "",
+      })
+    );
   });
 
   detailEl.querySelectorAll("[data-load-uid]").forEach((btn) => {
@@ -613,12 +850,59 @@ async function loadUserDetail(uid) {
   }
 }
 
-async function runAction(action) {
+async function runAction(action, extra = {}) {
   if (!selectedUid) return;
-  const note = $("#action-note")?.value?.trim() || "";
+  const note =
+    $("#verify-note")?.value?.trim() ||
+    $("#action-note")?.value?.trim() ||
+    "";
   setStatus("Applying…");
   try {
     switch (action) {
+      case "verify_approve":
+      case "verify_reject":
+      case "verify_suspend": {
+        const decision =
+          action === "verify_approve"
+            ? "approved"
+            : action === "verify_reject"
+              ? "rejected"
+              : "suspended";
+        if (
+          decision !== "approved" &&
+          !confirm(`Mark this attorney verification as ${decision}?`)
+        ) {
+          setStatus("");
+          return;
+        }
+        await callAdmin("reviewAttorneyVerification", {
+          attorneyUserId: selectedUid,
+          decision,
+          notes: note,
+        });
+        break;
+      }
+      case "unlink_attorney_case": {
+        const caseId = extra.caseId || "";
+        if (!caseId) {
+          setStatus("Missing case ID.", true);
+          return;
+        }
+        if (
+          !confirm(
+            `Revoke attorney access to case ${caseId}? This takes effect immediately.`
+          )
+        ) {
+          setStatus("");
+          return;
+        }
+        await callAdmin("adminUnlinkAttorneyFromCase", {
+          attorneyUid: selectedUid,
+          caseId,
+          note,
+        });
+        break;
+      }
       case "send_sms": {
         const message = $("#sms-body")?.value?.trim();
         if (!message) {
@@ -631,6 +915,85 @@ async function runAction(action) {
         if ($("#sms-body")) $("#sms-body").value = "";
         return;
       }
+      case "push_status": {
+        const status = await callAdmin("adminGetPushStatus", { uid: selectedUid });
+        const box = $("#push-status-box");
+        if (box) {
+          box.innerHTML = `Tokens: <strong>${status.tokenCount ?? 0}</strong>
+            ${status.fcmPlatform ? ` · platform ${status.fcmPlatform}` : ""}
+            ${status.tokenPreviews?.length ? `<br/>${status.tokenPreviews.join(", ")}` : ""}
+            <br/>Updated: ${formatTs(status.fcmTokenUpdatedAt)}`;
+        }
+        setStatus(
+          status.tokenCount
+            ? `Push ready (${status.tokenCount} token${status.tokenCount === 1 ? "" : "s"}).`
+            : "No device tokens — user must open the mobile app and allow notifications."
+        );
+        return;
+      }
+      case "push_test": {
+        if (!confirm("Send a test phone notification to this user's registered devices?")) return;
+        const result = await callAdmin("adminSendTestPush", {
+          uid: selectedUid,
+          title: "ParentLedger Admin",
+          body: "Test notification — your phone alerts are working.",
+        });
+        setStatus(result.message || "Test push sent.");
+        return;
+      }
+      case "clear_fcm": {
+        if (
+          !confirm(
+            "Clear all FCM device tokens for this user? They will stop receiving phone pushes until they reopen the app."
+          )
+        ) {
+          return;
+        }
+        await callAdmin("adminClearFcmTokens", { uid: selectedUid });
+        setStatus("FCM tokens cleared.");
+        break;
+      }
+      case "payment_account": {
+        const pay = await callAdmin("adminGetPaymentAccount", { uid: selectedUid });
+        const box = $("#payment-account-box");
+        if (box) {
+          if (!pay.exists) {
+            box.textContent = "No Stripe Connect payment account on file.";
+          } else {
+            const a = pay.account || {};
+            box.innerHTML = `Status: <strong>${a.status || "—"}</strong>
+              · provider ${a.provider || "stripe"}
+              <br/>Account: ${a.providerAccountId || "—"}
+              <br/>Charges: ${a.chargesEnabled ?? "—"} · Payouts: ${a.payoutsEnabled ?? "—"}
+              · Details submitted: ${a.detailsSubmitted ?? "—"}
+              <br/>Updated: ${formatTs(a.updatedAt)}`;
+          }
+        }
+        setStatus(pay.exists ? "Payment account loaded." : "No payment account.");
+        return;
+      }
+      case "revoke_invite": {
+        const inviteId = extra.inviteId || "";
+        if (!inviteId) {
+          setStatus("Missing invite id.", true);
+          return;
+        }
+        if (!confirm(`Revoke pending invite ${inviteId}?`)) return;
+        await callAdmin("adminRevokeCoparentInvite", { inviteId });
+        setStatus("Invite revoked.");
+        break;
+      }
+      case "cancel_attorney_invite": {
+        const invitationId = extra.invitationId || "";
+        if (!invitationId) {
+          setStatus("Missing invitation id.", true);
+          return;
+        }
+        if (!confirm(`Cancel attorney client invitation ${invitationId}?`)) return;
+        await callAdmin("adminCancelAttorneyClientInvitation", { invitationId });
+        setStatus("Attorney client invitation canceled.");
+        break;
+      }
       case "grant_lifetime":
         await callAdmin("adminGrantLifetime", { uid: selectedUid, note });
         break;
@@ -640,9 +1003,33 @@ async function runAction(action) {
       case "grant_attorney":
         await callAdmin("adminGrantAttorneyPro", { uid: selectedUid, note });
         break;
+      case "grant_attorney_firm": {
+        const firmName = prompt("Firm display name (optional)", "") || "";
+        await callAdmin("adminGrantAttorneyPro", {
+          uid: selectedUid,
+          note,
+          provisionFirm: true,
+          firmName: firmName.trim() || undefined,
+        });
+        break;
+      }
       case "revoke":
-        if (!confirm("Revoke premium access for this user?")) return;
+        if (!confirm("Revoke ParentLedger Pro access for this parent?")) return;
         await callAdmin("adminRevokePremium", { uid: selectedUid, note });
+        break;
+      case "revoke_counsel":
+        if (
+          !confirm(
+            "Revoke Counsel Pro and convert this attorney to a free parent account? Linked matters are not auto-removed."
+          )
+        ) {
+          return;
+        }
+        await callAdmin("adminRevokeCounsel", { uid: selectedUid, note });
+        break;
+      case "reset_trial":
+        if (!confirm("Reset signup trial so this parent can receive the intro month again?")) return;
+        await callAdmin("adminResetFreeTrial", { uid: selectedUid, note });
         break;
       case "refund_record":
         await callAdmin("adminRecordRefund", {
@@ -885,6 +1272,140 @@ async function loadRefunds() {
   }
 }
 
+function renderAttorneyList(attorneys, label) {
+  if (!attorneyListEl) return;
+  attorneyListEl.innerHTML = "";
+  if (!attorneys.length) {
+    attorneyListEl.innerHTML = `<p class="meta">${label || "No attorneys found."}</p>`;
+    return;
+  }
+  if (label) {
+    const hint = document.createElement("p");
+    hint.className = "meta";
+    hint.textContent = label;
+    attorneyListEl.appendChild(hint);
+  }
+  const ul = document.createElement("ul");
+  ul.className = "user-list";
+  attorneys.forEach((u) => {
+    const li = document.createElement("li");
+    li.dataset.uid = u.uid;
+    const name =
+      u.fullName ||
+      [u.firstName, u.lastName].filter(Boolean).join(" ") ||
+      "Unnamed counsel";
+    li.innerHTML = `
+      <div><strong>${name}</strong> ${verificationBadge(u.verificationStatus || "notSubmitted")}</div>
+      <div class="meta">${u.firmName || u.email || u.phone || u.uid}</div>
+      <div class="meta">Bar: ${u.barNumber || "—"} (${u.barState || "—"})</div>
+    `;
+    li.addEventListener("click", () => {
+      switchTab("users");
+      loadUserDetail(u.uid);
+      if ($("#link-attorney-uid")) $("#link-attorney-uid").value = u.uid;
+      if ($("#unlink-attorney-uid")) $("#unlink-attorney-uid").value = u.uid;
+    });
+    ul.appendChild(li);
+  });
+  attorneyListEl.appendChild(ul);
+}
+
+async function loadPendingAttorneyVerifications() {
+  setStatus("Loading pending attorney verifications…");
+  try {
+    const data = await callAdmin("adminListPendingAttorneyVerifications", {
+      limit: 50,
+    });
+    renderAttorneyList(
+      data.attorneys || [],
+      `Pending verification (${(data.attorneys || []).length})`
+    );
+    setStatus(`Loaded ${(data.attorneys || []).length} pending attorney(s).`);
+  } catch (err) {
+    setStatus(err.message || "Could not load pending verifications.", true);
+  }
+}
+
+async function loadAttorneys(verificationStatus) {
+  setStatus("Loading attorneys…");
+  try {
+    const data = await callAdmin("adminListAttorneys", {
+      limit: 50,
+      verificationStatus: verificationStatus || undefined,
+    });
+    const label = verificationStatus
+      ? `Attorneys · ${verificationStatus}`
+      : "All attorneys";
+    renderAttorneyList(data.attorneys || [], label);
+    setStatus(`Loaded ${(data.attorneys || []).length} attorney(s).`);
+  } catch (err) {
+    setStatus(err.message || "Could not load attorneys.", true);
+  }
+}
+
+async function adminLinkAttorney() {
+  const attorneyUid = $("#link-attorney-uid")?.value?.trim();
+  const parentUid = $("#link-parent-uid")?.value?.trim();
+  const caseId = $("#link-case-id")?.value?.trim();
+  const note = $("#link-attorney-note")?.value?.trim();
+  if (!attorneyUid) {
+    setStatus("Attorney UID is required.", true);
+    return;
+  }
+  if (!parentUid && !caseId) {
+    setStatus("Provide a parent UID or case ID.", true);
+    return;
+  }
+  if (
+    !confirm(
+      "Link this attorney to the case? Confirm both parties agreed (support assist)."
+    )
+  ) {
+    return;
+  }
+  setStatus("Linking attorney…");
+  try {
+    const result = await callAdmin("adminLinkAttorneyToCase", {
+      attorneyUid,
+      parentUid: parentUid || undefined,
+      caseId: caseId || undefined,
+      note,
+    });
+    setStatus(
+      `Linked attorney to case ${result.caseId}. Access is active.`
+    );
+    if ($("#unlink-case-id")) $("#unlink-case-id").value = result.caseId || "";
+    await loadUserDetail(attorneyUid);
+    switchTab("users");
+  } catch (err) {
+    setStatus(err.message || "Link failed.", true);
+  }
+}
+
+async function adminUnlinkAttorney() {
+  const attorneyUid = $("#unlink-attorney-uid")?.value?.trim();
+  const caseId = $("#unlink-case-id")?.value?.trim();
+  const note = $("#unlink-attorney-note")?.value?.trim();
+  if (!attorneyUid || !caseId) {
+    setStatus("Attorney UID and case ID are required.", true);
+    return;
+  }
+  if (!confirm(`Revoke attorney ${attorneyUid} from case ${caseId}?`)) return;
+  setStatus("Revoking access…");
+  try {
+    await callAdmin("adminUnlinkAttorneyFromCase", {
+      attorneyUid,
+      caseId,
+      note,
+    });
+    setStatus("Attorney access revoked.");
+    await loadUserDetail(attorneyUid);
+    switchTab("users");
+  } catch (err) {
+    setStatus(err.message || "Unlink failed.", true);
+  }
+}
+
 function switchTab(tab) {
   document.querySelectorAll(".admin-tab").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.tab === tab);
@@ -897,6 +1418,442 @@ function switchTab(tab) {
   if (tab === "audit") loadAuditLog();
   if (tab === "refunds") loadRefunds();
   if (tab === "team") loadAdminTeam();
+  if (tab === "attorneys") loadPendingAttorneyVerifications();
+  if (tab === "aiops") loadAiOps();
+  if (tab === "flags") loadFeatureFlags();
+  if (tab === "support") loadSupportInbox();
+}
+
+const FEATURE_FLAG_KEYS = [
+  "financial_expenses_enabled",
+  "mge_ai_receipts_enabled",
+  "mge_ai_message_rewrite_enabled",
+  "payments_sandbox_enabled",
+  "payments_production_enabled",
+  "dispute_center_enabled",
+  "financial_reports_enabled",
+  "mge_ai_global_assistant_enabled",
+  "mge_ai_exact_search_enabled",
+  "mge_ai_semantic_search_enabled",
+  "mge_ai_timeline_builder_enabled",
+  "mge_ai_report_builder_enabled",
+  "mge_ai_attorney_workspace_enabled",
+  "attorney_command_center",
+  "attorney_what_changed",
+  "attorney_evidence_search",
+  "attorney_unified_timeline",
+  "attorney_exhibit_builder",
+  "court_package_v2",
+  "reimbursement_rules",
+  "receipt_validation_v2",
+  "partial_approval",
+  "partial_payments",
+  "payment_timeline",
+  "reimbursement_dashboard",
+  "batch_receipt_payments_v1",
+  "ryno_batch_payment_assistant_v1",
+  "ryno_global_entry",
+  "ryno_quick_actions",
+  "ryno_contextual_help",
+  "ryno_history",
+  "parent_action_center",
+  "dashboard_v2",
+  "ux_polish_v2",
+  "orderAwareMessageReviewEnabled",
+  "protectedMessageViewEnabled",
+  "receiptLineItemLedgerEnabled",
+  "attorneyCaseIntelligenceEnabled",
+  "chronologicalExhibitBuilderEnabled",
+  "attorneyAnalyticsEnabled",
+  "jointDecisionLogEnabled",
+  "depositionPreparationEnabled",
+  "legalIntegrationHubEnabled",
+  "clioIntegrationEnabled",
+  "myCaseIntegrationEnabled",
+  "smokeballIntegrationEnabled",
+  "evidenceIntegrityEnabled",
+  "signedCheckpointsEnabled",
+  "financialReviewEnabled",
+  "interestScenariosEnabled",
+  "evidenceAuthenticationEnabled",
+  "custodianCertificationWorkflowEnabled",
+  "jurisdictionalRulesCenterEnabled",
+  "recordedParentingActivityEnabled",
+  "criticalSafetyAlertsEnabled",
+  "externalSafetyAlertsEnabled",
+  "redactionEnabled",
+  "teamSharedExhibitsEnabled",
+  "teamExhibitVersioningEnabled",
+  "teamExhibitLockingEnabled",
+  "teamExhibitActivityLogEnabled",
+  "attorneyAnalyticsDashboardEnabled",
+  "attorneyTimelineAnalyticsEnabled",
+  "attorneyEvidenceGraphEnabled",
+  "attorneyConflictDetectionEnabled",
+  "attorneyMissingEvidenceEnabled",
+  "attorneyAiExhibitOrganizationEnabled",
+  "attorneyAiChronologyEnabled",
+  "attorneyDecisionLogEnabled",
+  "attorneyStrategyWorkspaceEnabled",
+  "attorneyCaseReadinessEnabled",
+  "attorneyAnalyticsReportsEnabled",
+];
+
+let featureFlagsDraft = {};
+
+async function loadFeatureFlags() {
+  const el = $("#feature-flags-editor");
+  if (!el) return;
+  setStatus("Loading feature flags…");
+  try {
+    const data = await callAdmin("adminGetFeatureFlags");
+    featureFlagsDraft = { ...(data.flags || {}) };
+    const keys = Array.from(
+      new Set([...FEATURE_FLAG_KEYS, ...Object.keys(featureFlagsDraft)])
+    ).filter((k) => k !== "updatedAt" && k !== "updatedBy").sort();
+    el.innerHTML = `
+      <table class="audit-table">
+        <thead><tr><th>Flag</th><th>Enabled</th></tr></thead>
+        <tbody>
+          ${keys
+            .map((k) => {
+              const on = featureFlagsDraft[k] === true;
+              return `<tr>
+                <td><code>${k}</code></td>
+                <td><input type="checkbox" data-flag-key="${k}" ${on ? "checked" : ""} /></td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>`;
+    el.querySelectorAll("[data-flag-key]").forEach((input) => {
+      input.addEventListener("change", () => {
+        featureFlagsDraft[input.dataset.flagKey] = input.checked;
+      });
+    });
+    setStatus("Feature flags loaded.");
+  } catch (err) {
+    el.innerHTML = `<p class="meta">${err.message || "Could not load flags."}</p>`;
+    setStatus(err.message || "Feature flags failed.", true);
+  }
+}
+
+async function saveFeatureFlags() {
+  setStatus("Saving feature flags…");
+  try {
+    const flags = {};
+    for (const [k, v] of Object.entries(featureFlagsDraft)) {
+      if (typeof v === "boolean") flags[k] = v;
+    }
+    await callAdmin("adminSetFeatureFlags", {
+      flags,
+      note: $("#flags-note")?.value?.trim() || "",
+    });
+    setStatus("Feature flags saved.");
+    await loadFeatureFlags();
+  } catch (err) {
+    setStatus(err.message || "Could not save flags.", true);
+  }
+}
+
+function moneyFromMicros(micros) {
+  if (micros == null || micros === "") return "—";
+  const n = Number(micros);
+  if (!Number.isFinite(n)) return "—";
+  return `$${(n / 1_000_000).toFixed(4)} (est.)`;
+}
+
+async function loadAiOps() {
+  if (!aiopsStatsEl) return;
+  setStatus("Loading AI ops…");
+  try {
+    const days = Number($("#aiops-days")?.value || 7);
+    const data = await callAdmin("adminGetAiOpsStats", { days });
+    const t = data.totals || {};
+    aiopsStatsEl.innerHTML = `
+      <div class="stats-bar" style="margin:0;border:none;padding:0">
+        <div class="stat"><span class="stat__val">${t.requestCount ?? 0}</span><span class="stat__lbl">Requests</span></div>
+        <div class="stat"><span class="stat__val">${t.successRate != null ? Math.round(t.successRate * 100) + "%" : "—"}</span><span class="stat__lbl">Success</span></div>
+        <div class="stat"><span class="stat__val">${t.failureRate != null ? Math.round(t.failureRate * 100) + "%" : "—"}</span><span class="stat__lbl">Failure</span></div>
+        <div class="stat"><span class="stat__val">${t.avgLatencyMs ?? "—"}</span><span class="stat__lbl">Avg latency ms</span></div>
+        <div class="stat"><span class="stat__val">${t.fallbackCount ?? 0}</span><span class="stat__lbl">Fallbacks</span></div>
+        <div class="stat"><span class="stat__val">${moneyFromMicros(t.estimatedCostMicrosSum)}</span><span class="stat__lbl">Est. cost</span></div>
+      </div>
+      <p class="meta" style="margin-top:12px">
+        Timeouts: ${t.timeoutCount ?? 0} · Rate limits: ${t.rateLimitCount ?? 0} ·
+        Safety blocks: ${t.safetyBlockCount ?? 0} ·
+        Tokens in/out: ${t.inputTokensSum ?? 0} / ${t.outputTokensSum ?? 0}
+      </p>`;
+
+    const feat = data.byFeature || {};
+    const prov = data.byProvider || {};
+    const errs = data.errorCategories || {};
+    aiopsBreakdownEl.innerHTML = `
+      <div class="kv-grid">
+        <div>
+          <h3 class="conn-heading">By feature</h3>
+          <ul class="conn-list">${
+            Object.keys(feat).length
+              ? Object.entries(feat)
+                  .map(([k, v]) => `<li class="conn-row"><strong>${k}</strong> · ${v}</li>`)
+                  .join("")
+              : "<li class='meta'>No data yet.</li>"
+          }</ul>
+        </div>
+        <div>
+          <h3 class="conn-heading">By provider (internal)</h3>
+          <ul class="conn-list">${
+            Object.keys(prov).length
+              ? Object.entries(prov)
+                  .map(([k, v]) => `<li class="conn-row"><strong>${k}</strong> · ${v}</li>`)
+                  .join("")
+              : "<li class='meta'>No data yet.</li>"
+          }</ul>
+        </div>
+        <div>
+          <h3 class="conn-heading">Error categories</h3>
+          <ul class="conn-list">${
+            Object.keys(errs).length
+              ? Object.entries(errs)
+                  .map(([k, v]) => `<li class="conn-row"><strong>${k}</strong> · ${v}</li>`)
+                  .join("")
+              : "<li class='meta'>None</li>"
+          }</ul>
+        </div>
+      </div>`;
+
+    const rows = (data.recentRequests || [])
+      .map(
+        (r) => `<tr>
+          <td>${formatTs(r.startedAt)}</td>
+          <td>${r.featureType || "—"}</td>
+          <td>${r.provider || "—"} / ${r.providerModel || "—"}</td>
+          <td>${r.requestStatus || "—"}</td>
+          <td>${r.latencyMs ?? "—"}</td>
+          <td>${r.inputTokenCount ?? "—"} / ${r.outputTokenCount ?? "—"}</td>
+          <td>${moneyFromMicros(r.estimatedCostMicros)}</td>
+          <td>${r.errorCategory || r.safeErrorCode || "—"}</td>
+          <td class="meta">${(r.aiRequestId || "").slice(0, 8)}…</td>
+        </tr>`
+      )
+      .join("");
+    aiopsRecentEl.innerHTML = `
+      <table class="audit-table">
+        <thead><tr>
+          <th>When</th><th>Feature</th><th>Provider/Model</th><th>Status</th>
+          <th>Latency</th><th>Tokens in/out</th><th>Est. cost</th><th>Error</th><th>ID</th>
+        </tr></thead>
+        <tbody>${rows || "<tr><td colspan='9'>No AI requests yet.</td></tr>"}</tbody>
+      </table>`;
+    setStatus(`AI ops loaded (${days} day window).`);
+  } catch (err) {
+    aiopsStatsEl.innerHTML = `<p class="meta">${err.message || "Could not load AI ops."}</p>`;
+    setStatus(err.message || "AI ops failed.", true);
+  }
+}
+
+async function loadAiPricing() {
+  try {
+    const data = await callAdmin("adminListAiPricing");
+    const rows = (data.configurations || [])
+      .map(
+        (c) => `<tr>
+          <td>${c.provider || ""}</td>
+          <td>${c.model || ""}</td>
+          <td>${c.inputCostPerMillionTokens ?? "—"}</td>
+          <td>${c.outputCostPerMillionTokens ?? "—"}</td>
+          <td>${c.cachedInputCostPerMillionTokens ?? "—"}</td>
+          <td>${c.currency || "USD"}</td>
+          <td>${c.enabled === false ? "off" : "on"}</td>
+        </tr>`
+      )
+      .join("");
+    aiopsPricingEl.innerHTML = `
+      <table class="audit-table">
+        <thead><tr><th>Provider</th><th>Model</th><th>In $/M</th><th>Out $/M</th><th>Cached $/M</th><th>Currency</th><th>Enabled</th></tr></thead>
+        <tbody>${rows || "<tr><td colspan='7'>No pricing rows. Seed defaults.</td></tr>"}</tbody>
+      </table>`;
+  } catch (err) {
+    aiopsPricingEl.innerHTML = `<p class="meta">${err.message || "Could not load pricing."}</p>`;
+  }
+}
+
+async function saveAiPricing() {
+  setStatus("Saving pricing…");
+  try {
+    await callAdmin("adminUpsertAiPricing", {
+      provider: $("#price-provider")?.value?.trim(),
+      model: $("#price-model")?.value?.trim(),
+      inputCostPerMillionTokens: Number($("#price-input")?.value),
+      outputCostPerMillionTokens: Number($("#price-output")?.value),
+      cachedInputCostPerMillionTokens: Number($("#price-cached")?.value),
+      currency: "USD",
+      enabled: true,
+    });
+    setStatus("Pricing saved.");
+    await loadAiPricing();
+  } catch (err) {
+    setStatus(err.message || "Save failed.", true);
+  }
+}
+
+async function loadSupportInbox() {
+  const el = $("#support-list");
+  if (!el) return;
+  setStatus("Loading support inbox…");
+  try {
+    const data = await callAdmin("adminListSupportEmails", { limit: 50 });
+    const items = data.items || [];
+    if (!items.length) {
+      el.innerHTML = `<p class="meta">No support submissions yet.</p>`;
+      setStatus("Support inbox empty.");
+      return;
+    }
+    el.innerHTML = `
+      <table class="audit-table">
+        <thead><tr><th>When</th><th>Issue</th><th>Email</th><th>UID</th><th></th></tr></thead>
+        <tbody>
+          ${items
+            .map(
+              (r) => `<tr>
+                <td>${formatTs(r.timestamp)}</td>
+                <td>${r.supportIssue || "—"}</td>
+                <td>${r.requesterEmail || "—"}</td>
+                <td class="meta">${r.uid || "—"}</td>
+                <td>${
+                  r.uid
+                    ? `<button class="btn btn--ghost" type="button" data-load-uid="${r.uid}">Open user</button>`
+                    : ""
+                }</td>
+              </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`;
+    el.querySelectorAll("[data-load-uid]").forEach((btn) => {
+      btn.addEventListener("click", () => loadUserDetail(btn.dataset.loadUid));
+    });
+    setStatus(`Loaded ${items.length} support item(s).`);
+  } catch (err) {
+    el.innerHTML = `<p class="meta">${err.message || "Could not load support inbox."}</p>`;
+    setStatus(err.message || "Support inbox failed.", true);
+  }
+}
+
+async function inspectCase(caseIdOverride) {
+  const caseId =
+    (caseIdOverride || "").trim() ||
+    ($("#case-lookup-id")?.value || "").trim() ||
+    ($("#search")?.value || "").trim();
+  const body = $("#case-inspector-body");
+  if (!caseId) {
+    setStatus("Enter a case ID first.", true);
+    return;
+  }
+  if ($("#case-lookup-id")) $("#case-lookup-id").value = caseId;
+  setStatus(`Loading case ${caseId}…`);
+  try {
+    const data = await callAdmin("adminGetCase", { caseId });
+    const c = data.case || {};
+    const stats = data.stats || {};
+    const coParents = data.coParents || [];
+    const attorneys = data.attorneys || [];
+    if (body) {
+      body.innerHTML = `
+        <dl class="kv">
+          <dt>Case ID</dt><dd>${data.caseId}</dd>
+          <dt>Status</dt><dd>${c.status || "—"}</dd>
+          <dt>Owner</dt><dd>${c.ownerId || "—"}</dd>
+          <dt>Members</dt><dd>${c.memberCount ?? 0}</dd>
+          <dt>Expenses</dt><dd>${stats.expenseCount ?? 0}</dd>
+          <dt>Messages (general approx)</dt><dd>${stats.messageCountApprox ?? 0}</dd>
+          <dt>Deleted</dt><dd>${formatTs(c.deletedAt)}</dd>
+        </dl>
+        <h3 class="conn-heading">Co-parents</h3>
+        <ul class="conn-list">
+          ${
+            coParents.length
+              ? coParents
+                  .map(
+                    (m) =>
+                      `<li class="conn-row"><strong>${memberName(m)}</strong>
+                        <div class="meta">${m.uid}</div>
+                        <button class="btn btn--ghost" type="button" data-load-uid="${m.uid}">Open</button>
+                      </li>`
+                  )
+                  .join("")
+              : `<li class="meta">None</li>`
+          }
+        </ul>
+        <h3 class="conn-heading">Attorneys</h3>
+        <ul class="conn-list">
+          ${
+            attorneys.length
+              ? attorneys
+                  .map(
+                    (m) =>
+                      `<li class="conn-row"><strong>${memberName(m)}</strong>
+                        <div class="meta">${m.uid}</div>
+                        <button class="btn btn--ghost" type="button" data-load-uid="${m.uid}">Open</button>
+                      </li>`
+                  )
+                  .join("")
+              : `<li class="meta">None</li>`
+          }
+        </ul>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn--danger" type="button" id="admin-archive-case">Archive case (soft delete)</button>
+        </div>`;
+      body.querySelectorAll("[data-load-uid]").forEach((btn) => {
+        btn.addEventListener("click", () => loadUserDetail(btn.dataset.loadUid));
+      });
+      $("#admin-archive-case")?.addEventListener("click", async () => {
+        if (
+          !confirm(
+            `Archive case ${data.caseId}? Members keep history; case is marked archived.`
+          )
+        ) {
+          return;
+        }
+        const note = prompt("Archive note (optional)", "") || "";
+        try {
+          await callAdmin("adminSoftDeleteCase", {
+            caseId: data.caseId,
+            note,
+          });
+          setStatus("Case archived.");
+          await inspectCase(data.caseId);
+        } catch (err) {
+          setStatus(err.message || "Archive failed.", true);
+        }
+      });
+    }
+    switchTab("support");
+    setStatus(`Case ${caseId} loaded.`);
+  } catch (err) {
+    if (body) {
+      body.innerHTML = `<p class="meta">${err.message || "Case not found."}</p>`;
+    }
+    setStatus(err.message || "Case lookup failed.", true);
+  }
+}
+
+async function loadBillingIssues() {
+  setStatus("Loading billing issues…");
+  try {
+    const data = await callAdmin("adminListBillingIssues", { limit: 40 });
+    const items = data.items || [];
+    renderUserList(
+      items.map((u) => ({
+        ...u,
+        displayName: [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || u.uid,
+      })),
+      "Billing issues"
+    );
+    setStatus(`Loaded ${items.length} billing-issue account(s).`);
+  } catch (err) {
+    setStatus(err.message || "Could not load billing issues.", true);
+  }
 }
 
 async function onAuthChanged(user) {
@@ -923,7 +1880,12 @@ async function onAuthChanged(user) {
   loginView.classList.add("hidden");
   appView.classList.remove("hidden");
   persistInviteToken(null);
-  $("#admin-user-label").textContent = user.phoneNumber || user.email || user.uid;
+  const usernameLabel =
+    token.claims.adminUsername ||
+    user.displayName ||
+    user.phoneNumber ||
+    user.uid;
+  $("#admin-user-label").textContent = usernameLabel;
 
   const connected = await checkBackend();
   if (!connected) {
@@ -941,10 +1903,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     await loadInvitePreview(urlToken);
   }
 
+  $("#username-login-form")?.addEventListener("submit", signInWithUsernamePassword);
   $("#send-code")?.addEventListener("click", sendPhoneCode);
   $("#verify-code")?.addEventListener("click", verifyPhoneCode);
   $("#search-btn")?.addEventListener("click", searchUsers);
   $("#recent-btn")?.addEventListener("click", loadRecentUsers);
+  $("#lookup-case-btn")?.addEventListener("click", () => inspectCase());
+  $("#case-lookup-run")?.addEventListener("click", () => inspectCase());
+  $("#billing-issues-btn")?.addEventListener("click", () => {
+    switchTab("users");
+    loadBillingIssues();
+  });
+  $("#refresh-support")?.addEventListener("click", loadSupportInbox);
   $("#search")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") searchUsers();
   });
@@ -954,10 +1924,60 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#send-admin-invite")?.addEventListener("click", sendAdminInvite);
   $("#refresh-team")?.addEventListener("click", loadAdminTeam);
   $("#accept-admin-invite")?.addEventListener("click", acceptAdminInvite);
+  $("#load-pending-verifications")?.addEventListener(
+    "click",
+    loadPendingAttorneyVerifications
+  );
+  $("#load-all-attorneys")?.addEventListener("click", () => loadAttorneys(""));
+  $("#apply-attorney-filter")?.addEventListener("click", () => {
+    const status = $("#attorney-verify-filter")?.value || "";
+    loadAttorneys(status);
+  });
+  $("#admin-link-attorney")?.addEventListener("click", adminLinkAttorney);
+  $("#admin-unlink-attorney")?.addEventListener("click", adminUnlinkAttorney);
+  $("#refresh-aiops")?.addEventListener("click", loadAiOps);
+  $("#aiops-days")?.addEventListener("change", loadAiOps);
+  $("#load-ai-pricing")?.addEventListener("click", loadAiPricing);
+  $("#save-ai-pricing")?.addEventListener("click", saveAiPricing);
+  $("#seed-ai-pricing")?.addEventListener("click", async () => {
+    try {
+      await callAdmin("adminSeedAiPricing");
+      setStatus("Default AI pricing seeded.");
+      await loadAiPricing();
+    } catch (err) {
+      setStatus(err.message || "Seed failed.", true);
+    }
+  });
+  $("#start-ai-diagnostic")?.addEventListener("click", async () => {
+    const reason = prompt(
+      "Reason for diagnostic session (required, audit-logged):",
+      ""
+    );
+    if (!reason || !reason.trim()) {
+      setStatus("Diagnostic session canceled — reason required.", true);
+      return;
+    }
+    const hoursRaw = prompt("Hours active (0.25–24)", "1");
+    const hours = Number(hoursRaw || 1);
+    try {
+      const result = await callAdmin("adminStartAiDiagnosticSession", {
+        reason: reason.trim(),
+        hours,
+      });
+      setStatus(
+        `Diagnostic session started: ${result.sessionId || "ok"} (expires ${formatTs(result.expiresAt)}).`
+      );
+    } catch (err) {
+      setStatus(err.message || "Could not start diagnostic session.", true);
+    }
+  });
 
   document.querySelectorAll(".admin-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
+
+  $("#refresh-feature-flags")?.addEventListener("click", () => loadFeatureFlags());
+  $("#save-feature-flags")?.addEventListener("click", () => saveFeatureFlags());
 
   auth.onAuthStateChanged(onAuthChanged);
 });

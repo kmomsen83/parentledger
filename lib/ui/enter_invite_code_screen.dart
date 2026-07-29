@@ -167,18 +167,24 @@ class _EnterInviteCodeScreenState extends State<EnterInviteCodeScreen> {
 
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
-      _setError('Sign in to use this invite code.');
       InviteFlowTelemetry.event(
         'invite_code_submit_started',
-        context: _baseTelemetryContext(inviteId: raw),
-      );
-      InviteFlowTelemetry.event(
-        'invite_lookup_failed',
         context: {
           ..._baseTelemetryContext(inviteId: raw),
-          'reason': 'not_authenticated',
+          'reason': 'queued_until_sign_in',
         },
       );
+      await InviteLinkService.queuePendingInviteCode(raw);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sign in to finish joining with this invite code.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
       return;
     }
 

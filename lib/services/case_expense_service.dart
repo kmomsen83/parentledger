@@ -102,32 +102,82 @@ class CaseExpenseService {
   static Stream<QuerySnapshot<Map<String, dynamic>>> watchExpenses(String caseId) =>
       expensesCol(caseId).orderBy('createdAt', descending: true).snapshots();
 
-  /// Simple **50/50** model for unpaid rows: whoever logged an expense is owed half
-  /// by the co-parent until [paid]. Positive = [uid] is owed money on net.
+  /// Net balance for [uid]. Positive = [uid] is owed money.
+  ///
+  /// Finance schema v1: uses approved `remainingBalance` (respondent owes requester).
+  /// Legacy unpaid rows: simple 50/50 of amount until paid.
   static double netSplitBalanceForUser({
     required String uid,
     required String? coparentUid,
     required Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
   }) {
+    return netSplitBalanceFromMaps(
+      uid: uid,
+      coparentUid: coparentUid,
+      expenses: docs.map((d) => d.data()),
+    );
+  }
+
+  /// Pure balance helper (unit-testable).
+  static double netSplitBalanceFromMaps({
+    required String uid,
+    required String? coparentUid,
+    required Iterable<Map<String, dynamic>> expenses,
+  }) {
     if (coparentUid == null || coparentUid.isEmpty) return 0;
-    var net = 0.0;
-    for (final doc in docs) {
-      final e = doc.data();
+    var netMinor = 0;
+    for (final e in expenses) {
+      final schema = e['schemaVersion'] as int? ?? 0;
+      if (schema >= 1) {
+        final settlement = (e['settlementStatus'] ?? '').toString();
+        if (settlement == 'paid' ||
+            settlement == 'refunded' ||
+            settlement == 'cancelled') {
+          continue;
+        }
+        final requestStatus = (e['requestStatus'] ?? '').toString();
+        const payable = {
+          'approved',
+          'partially_approved',
+          'payment_pending',
+          'partially_paid',
+        };
+        if (!payable.contains(requestStatus) && settlement != 'partially_paid') {
+          continue;
+        }
+        final rem = e['remainingBalance'];
+        var remainingMinor = 0;
+        if (rem is Map) {
+          final m = rem['amountMinor'];
+          if (m is num) remainingMinor = m.round();
+        }
+        if (remainingMinor <= 0) continue;
+        final requester =
+            (e['createdByUserId'] ?? e['createdBy'] ?? '').toString();
+        final respondent = (e['respondentUserId'] ?? '').toString();
+        if (requester == uid) {
+          netMinor += remainingMinor;
+        } else if (respondent == uid ||
+            (respondent.isEmpty && requester == coparentUid)) {
+          netMinor -= remainingMinor;
+        }
+        continue;
+      }
+
       final paid = e['paid'] == true || e['status'] == 'paid';
       if (paid) continue;
       final amount = (e['amount'] is num)
           ? (e['amount'] as num).toDouble()
-          : double.tryParse('${e['amount']}') ??
-              0.0;
-      final half = amount / 2.0;
+          : double.tryParse('${e['amount']}') ?? 0.0;
+      final halfMinor = (amount * 100).round() ~/ 2;
       final createdBy = e['createdBy']?.toString();
       if (createdBy == uid) {
-        net += half;
+        netMinor += halfMinor;
       } else if (createdBy == coparentUid) {
-        net -= half;
+        netMinor -= halfMinor;
       }
     }
-    return net;
+    return netMinor / 100.0;
   }
 
   static Future<void> setPaid({
@@ -135,10 +185,15 @@ class CaseExpenseService {
     required String expenseId,
     required bool paid,
   }) async {
+    if (paid) {
+      throw StateError(
+        'Expenses can only be marked paid after a Stripe payment is recorded.',
+      );
+    }
     await setStatus(
       caseId: caseId,
       expenseId: expenseId,
-      status: paid ? 'paid' : 'unpaid',
+      status: 'unpaid',
     );
   }
 
@@ -151,9 +206,27 @@ class CaseExpenseService {
     final snap = await expenseRef.get();
     if (!snap.exists) throw StateError('Expense not found');
     final data = snap.data() ?? const <String, dynamic>{};
+    final schema = data['schemaVersion'] as int? ?? 0;
+    if (schema >= 1) {
+      throw StateError(
+        'Use the finance review and Stripe checkout flow for this expense. '
+        'Paid status is set only after payment is recorded.',
+      );
+    }
+    final uid = FirebaseAuth.instance.currentUser!.uid;
     final creatorUid = (data['createdBy'] ?? '').toString();
+    if (creatorUid.isNotEmpty && creatorUid == uid) {
+      throw StateError(
+        'Only the co-parent who received this request can review it.',
+      );
+    }
     final normalized = status.toLowerCase().trim();
-    final paid = normalized == 'paid';
+    if (normalized == 'paid') {
+      throw StateError(
+        'Expenses can only be marked paid after a Stripe payment is recorded.',
+      );
+    }
+    final paid = false;
 
     final priorCopy = Map<String, dynamic>.from(data);
 
@@ -163,7 +236,6 @@ class CaseExpenseService {
       'updatedAt': FieldValue.serverTimestamp(),
     });
 
-    final uid = FirebaseAuth.instance.currentUser!.uid;
     final expenseAmount = (data['amount'] is num)
         ? (data['amount'] as num).toDouble()
         : double.tryParse('${data['amount']}') ?? 0.0;

@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -36,20 +36,30 @@
     <h2>Admin sign in</h2>
     <p class="meta" id="login-invite-hint" style="margin-top:0;display:none"></p>
     <p class="meta" style="margin-top:0">
-      Use the same phone number as your ParentLedger account. Only users with the
+      Sign in with your admin username and password. Only accounts with the
       <code>admin</code> custom claim can access this panel.
     </p>
-    <div id="phone-step">
-      <label for="phone">Phone number</label>
-      <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(555) 555-0100" />
-      <div id="recaptcha-container"></div>
-      <button id="send-code" class="btn btn--primary" type="button">Send code</button>
-    </div>
-    <div id="code-step" class="hidden">
-      <label for="code">SMS code</label>
-      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" />
-      <button id="verify-code" class="btn btn--primary" type="button">Verify &amp; sign in</button>
-    </div>
+    <form id="username-login-form" class="login-form">
+      <label for="admin-username">Username</label>
+      <input id="admin-username" name="username" type="text" autocomplete="username" placeholder="kmomsen" autocapitalize="none" spellcheck="false" required />
+      <label for="admin-password">Password</label>
+      <input id="admin-password" name="password" type="password" autocomplete="current-password" required />
+      <button id="username-sign-in" class="btn btn--primary" type="submit">Sign in</button>
+    </form>
+    <details class="login-alt">
+      <summary>Use phone SMS instead</summary>
+      <div id="phone-step">
+        <label for="phone">Phone number</label>
+        <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(555) 555-0100" />
+        <div id="recaptcha-container"></div>
+        <button id="send-code" class="btn btn--primary" type="button">Send code</button>
+      </div>
+      <div id="code-step" class="hidden">
+        <label for="code">SMS code</label>
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" />
+        <button id="verify-code" class="btn btn--primary" type="button">Verify &amp; sign in</button>
+      </div>
+    </details>
   </section>
 
   <section id="app-view" class="hidden">
@@ -57,6 +67,10 @@
 
     <div class="admin-tabs">
       <button class="admin-tab is-active" type="button" data-tab="users">Users</button>
+      <button class="admin-tab" type="button" data-tab="attorneys">Attorneys</button>
+      <button class="admin-tab" type="button" data-tab="support">Support</button>
+      <button class="admin-tab" type="button" data-tab="flags">Feature flags</button>
+      <button class="admin-tab" type="button" data-tab="aiops">AI Ops</button>
       <button class="admin-tab" type="button" data-tab="team">Admin team</button>
       <button class="admin-tab" type="button" data-tab="refunds">Refunds</button>
       <button class="admin-tab" type="button" data-tab="audit">Audit log</button>
@@ -67,11 +81,13 @@
         <aside class="admin-panel">
           <div class="card">
             <h2>Find user</h2>
-            <label for="search">Name, email, phone, or UID</label>
-            <input id="search" type="search" placeholder="Jane Doe, +1215…, or uid" />
+            <label for="search">Name, email, phone, UID, or case ID</label>
+            <input id="search" type="search" placeholder="Jane Doe, +1215…, uid, or caseId" />
             <div class="btn-row">
               <button id="search-btn" class="btn btn--primary" type="button">Search</button>
               <button id="recent-btn" class="btn btn--ghost" type="button">Recent users</button>
+              <button id="lookup-case-btn" class="btn btn--ghost" type="button">Lookup case</button>
+              <button id="billing-issues-btn" class="btn btn--ghost" type="button">Billing issues</button>
             </div>
           </div>
           <div id="user-list"></div>
@@ -82,6 +98,186 @@
               <h2>Select a user</h2>
               <p class="meta" style="margin:0">Search or load recent users, then choose an account to manage.</p>
             </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="tab-attorneys" class="admin-tab-panel hidden">
+      <div class="admin-layout">
+        <aside class="admin-panel">
+          <div class="card">
+            <h2>Attorney tools</h2>
+            <p class="meta" style="margin-top:0">
+              Review bar verification, browse counsel accounts, and assist with case access links.
+              Attorneys never get case access without an authorization record.
+            </p>
+            <div class="btn-row">
+              <button id="load-pending-verifications" class="btn btn--primary" type="button">Pending verifications</button>
+              <button id="load-all-attorneys" class="btn btn--ghost" type="button">All attorneys</button>
+            </div>
+            <label for="attorney-verify-filter" style="margin-top:12px">Filter by status</label>
+            <select id="attorney-verify-filter">
+              <option value="">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="notSubmitted">Not submitted</option>
+              <option value="rejected">Rejected</option>
+              <option value="suspended">Suspended</option>
+            </select>
+            <button id="apply-attorney-filter" class="btn btn--ghost" type="button">Apply filter</button>
+          </div>
+          <div id="attorney-list"></div>
+        </aside>
+        <main class="admin-main">
+          <div class="card">
+            <h2>Link attorney ↔ case</h2>
+            <p class="meta" style="margin-top:0">
+              Support assist only — confirm both parties agreed. Prefer in-app client invitations when possible.
+            </p>
+            <label for="link-attorney-uid">Attorney UID</label>
+            <input id="link-attorney-uid" type="text" placeholder="Attorney Firebase UID" />
+            <label for="link-parent-uid">Parent UID (optional if case ID set)</label>
+            <input id="link-parent-uid" type="text" placeholder="Parent Firebase UID" />
+            <label for="link-case-id">Case ID (optional if parent UID set)</label>
+            <input id="link-case-id" type="text" placeholder="Case ID" />
+            <label for="link-attorney-note">Note</label>
+            <input id="link-attorney-note" type="text" placeholder="Reason for admin link" />
+            <div class="btn-row">
+              <button id="admin-link-attorney" class="btn btn--ok" type="button">Link attorney to case</button>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Unlink attorney from case</h2>
+            <p class="meta" style="margin-top:0">Revokes access immediately. Audit-logged.</p>
+            <label for="unlink-attorney-uid">Attorney UID</label>
+            <input id="unlink-attorney-uid" type="text" placeholder="Attorney Firebase UID" />
+            <label for="unlink-case-id">Case ID</label>
+            <input id="unlink-case-id" type="text" placeholder="Case ID" />
+            <label for="unlink-attorney-note">Note</label>
+            <input id="unlink-attorney-note" type="text" placeholder="Reason for revoke" />
+            <div class="btn-row">
+              <button id="admin-unlink-attorney" class="btn btn--danger" type="button">Revoke case access</button>
+            </div>
+          </div>
+          <div id="attorney-detail-hint" class="card">
+            <h2>Select an attorney</h2>
+            <p class="meta" style="margin:0">
+              Choose an attorney from the list to open full user controls (verification review, client cases, SMS).
+              The Users tab detail panel will open for that account.
+            </p>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="tab-support" class="admin-tab-panel hidden">
+      <div class="admin-layout" style="grid-template-columns: 1fr;">
+        <main class="admin-main" style="max-width: 1100px;">
+          <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0">Support inbox</h2>
+                <p class="meta" style="margin:6px 0 0">
+                  In-app Help &amp; Support submissions (<code>emailLogs</code> with <code>supportIssue</code>).
+                </p>
+              </div>
+              <button id="refresh-support" class="btn btn--primary" type="button">Refresh</button>
+            </div>
+            <div id="support-list" style="margin-top:16px"></div>
+          </div>
+          <div id="case-inspector" class="card">
+            <h2>Case / household inspector</h2>
+            <p class="meta" style="margin-top:0">Enter a case ID above and click Lookup case, or paste here.</p>
+            <label for="case-lookup-id">Case ID</label>
+            <input id="case-lookup-id" type="text" placeholder="cases/{caseId}" />
+            <div class="btn-row">
+              <button id="case-lookup-run" class="btn btn--primary" type="button">Inspect case</button>
+            </div>
+            <div id="case-inspector-body" style="margin-top:12px"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="tab-flags" class="admin-tab-panel hidden">
+      <div class="admin-layout" style="grid-template-columns: 1fr;">
+        <main class="admin-main" style="max-width: 1100px;">
+          <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0">Feature flags</h2>
+                <p class="meta" style="margin:6px 0 0">
+                  Runtime overrides in <code>appConfig/featureFlags</code>. LegalTech modules stay OFF until
+                  explicitly enabled. Production card payments cannot be on while sandbox is on.
+                </p>
+              </div>
+              <div class="btn-row">
+                <button id="refresh-feature-flags" class="btn btn--primary" type="button">Refresh</button>
+                <button id="save-feature-flags" class="btn btn--ok" type="button">Save changes</button>
+              </div>
+            </div>
+            <label for="flags-note" style="margin-top:12px">Change note (audit log)</label>
+            <input id="flags-note" type="text" placeholder="Reason for flag change" />
+            <div id="feature-flags-editor" style="margin-top:16px"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="tab-aiops" class="admin-tab-panel hidden">
+      <div class="admin-layout" style="grid-template-columns: 1fr;">
+        <main class="admin-main" style="max-width: 1100px;">
+          <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0">AI operations (internal)</h2>
+                <p class="meta" style="margin:6px 0 0">
+                  Metadata-only Ryno / MGE observability. Provider and model details are never shown to parents or attorneys.
+                  Costs are estimates.
+                </p>
+              </div>
+              <div class="btn-row">
+                <select id="aiops-days">
+                  <option value="1">Last 1 day</option>
+                  <option value="7" selected>Last 7 days</option>
+                  <option value="30">Last 30 days</option>
+                  <option value="90">Last 90 days</option>
+                </select>
+                <button id="refresh-aiops" class="btn btn--primary" type="button">Refresh</button>
+                <button id="seed-ai-pricing" class="btn btn--ghost" type="button">Seed default pricing</button>
+                <button id="start-ai-diagnostic" class="btn btn--ghost" type="button">Start diagnostic session</button>
+              </div>
+            </div>
+            <div id="aiops-stats" style="margin-top:16px"></div>
+          </div>
+          <div class="card">
+            <h2>By feature / provider</h2>
+            <div id="aiops-breakdown"></div>
+          </div>
+          <div class="card">
+            <h2>Recent AI requests</h2>
+            <p class="meta" style="margin-top:0">No prompts or responses are stored in these rows.</p>
+            <div id="aiops-recent"></div>
+          </div>
+          <div class="card">
+            <h2>Pricing configuration</h2>
+            <p class="meta" style="margin-top:0">USD cost per million tokens. Admin-only; does not require an app release.</p>
+            <div class="btn-row">
+              <button id="load-ai-pricing" class="btn btn--ghost" type="button">Load pricing</button>
+            </div>
+            <div id="aiops-pricing"></div>
+            <label for="price-provider">Provider</label>
+            <input id="price-provider" type="text" value="gemini" />
+            <label for="price-model">Model</label>
+            <input id="price-model" type="text" value="gemini-3.5-flash" />
+            <label for="price-input">Input $/M tokens</label>
+            <input id="price-input" type="number" step="0.001" value="1.25" />
+            <label for="price-output">Output $/M tokens</label>
+            <input id="price-output" type="number" step="0.001" value="5" />
+            <label for="price-cached">Cached input $/M tokens</label>
+            <input id="price-cached" type="number" step="0.001" value="0.315" />
+            <button id="save-ai-pricing" class="btn btn--ok" type="button">Save pricing</button>
           </div>
         </main>
       </div>
@@ -141,6 +337,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script>
-  <script src="/admin/admin.js?v=6"></script>
+  <script src="/admin/admin.js?v=10"></script>
 </body>
 </html>

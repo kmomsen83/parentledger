@@ -11,6 +11,7 @@ import '../../models/account_type.dart';
 import '../../models/user_role.dart';
 import '../../onboarding/onboarding_steps.dart';
 import '../../providers/case_context.dart';
+import '../../services/server_billing_sync.dart';
 
 /// Step 1 after authentication: choose Parent vs Attorney (`users/{uid}.role` + `accountType`).
 /// Parents continue to [SignupScreen]; attorneys enter counsel onboarding.
@@ -59,6 +60,12 @@ class _AccountTypeScreenState extends State<AccountTypeScreen> {
           'accountType': AccountType.attorney.firestoreValue,
           'onboardingStep': OnboardingSteps.termsPending,
         }, SetOptions(merge: true));
+        // Counsel Pro is always complimentary — apply server-side tier/flags.
+        try {
+          await ServerBillingSync.applyCounselSubscriptionDefaults();
+        } catch (_) {
+          // Non-fatal; completeAttorneyOnboarding / registerAttorneyAccount also set Pro.
+        }
       }
       if (!mounted) return;
       await context.read<CaseContext>().refreshUserDocFromServer();

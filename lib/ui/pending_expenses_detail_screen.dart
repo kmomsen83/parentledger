@@ -8,7 +8,10 @@ import '../design/design.dart';
 import '../providers/case_context.dart';
 import '../services/case_expense_service.dart';
 import '../services/case_switcher_service.dart';
+import '../services/finance/feature_flags_service.dart';
+import '../services/finance/finance_expense_service.dart';
 import 'approve_deny_expense_screen.dart';
+import 'finance/finance_expense_detail_screen.dart';
 
 /// Lists unpaid case expenses with running total (Firestore-backed).
 class PendingExpensesDetailScreen extends StatelessWidget {
@@ -18,7 +21,8 @@ class PendingExpensesDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = context.watch<CaseContext>();
     final caseId = session.isAttorney
-        ? (context.watch<CaseSwitcherService>().selectedCaseId ?? session.caseId)
+        ? (context.watch<CaseSwitcherService>().selectedCaseId ??
+            session.caseId)
         : session.caseId;
     final df = DateFormat.yMMMd();
 
@@ -140,8 +144,8 @@ class PendingExpensesDetailScreen extends StatelessWidget {
                                 (context, i) {
                                   final doc = unpaid[i];
                                   final m = doc.data();
-                                  final desc =
-                                      (m['description'] ?? 'Expense').toString();
+                                  final desc = (m['description'] ?? 'Expense')
+                                      .toString();
                                   final a = m['amount'];
                                   final amt = a is num
                                       ? a.toDouble()
@@ -157,7 +161,8 @@ class PendingExpensesDetailScreen extends StatelessWidget {
                                       color: PLDesign.card,
                                       borderRadius: BorderRadius.circular(16),
                                       child: ListTile(
-                                        contentPadding: const EdgeInsets.symmetric(
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
                                           horizontal: 18,
                                           vertical: 8,
                                         ),
@@ -186,15 +191,50 @@ class PendingExpensesDetailScreen extends StatelessWidget {
                                         ),
                                         trailing: TextButton(
                                           onPressed: () async {
-                                            await Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) =>
-                                                    ApproveDenyExpenseScreen(
-                                                  expenseId: doc.id,
+                                            FeatureFlagsService.instance
+                                                .ensureStarted();
+                                            final flags =
+                                                await FeatureFlagsService
+                                                    .instance
+                                                    .fetchOnce();
+                                            if (!context.mounted) return;
+                                            final schema =
+                                                m['schemaVersion'] as int? ?? 0;
+                                            // Never route schema-v1 to legacy
+                                            // Approve≈paid, even if the flag is off.
+                                            if (schema >= 1) {
+                                              if (!FinanceExpenseService
+                                                  .isClientEnabled(flags)) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'This expense uses the finance workflow. '
+                                                      'Enable financial expenses to review it.',
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                              await Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      FinanceExpenseDetailScreen(
+                                                    expenseId: doc.id,
+                                                  ),
                                                 ),
-                                              ),
-                                            );
+                                              );
+                                            } else {
+                                              await Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      ApproveDenyExpenseScreen(
+                                                    expenseId: doc.id,
+                                                  ),
+                                                ),
+                                              );
+                                            }
                                           },
                                           child: Text(context.tTone('review')),
                                         ),

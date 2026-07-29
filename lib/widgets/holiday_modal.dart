@@ -38,6 +38,9 @@ Future<void> showCreateHolidayDialog({
   required String caseId,
   required CustodyScheduleRule rule,
   DateTime? initialDate,
+  String? initialName,
+  String? initialNotes,
+  String? initialAssignedParentId,
 }) async {
   if (!rule.isConfigured) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -46,11 +49,16 @@ Future<void> showCreateHolidayDialog({
     return;
   }
 
-  final nameCtrl = TextEditingController();
-  final notesCtrl = TextEditingController();
+  final nameCtrl = TextEditingController(text: initialName ?? '');
+  final notesCtrl = TextEditingController(text: initialNotes ?? '');
   var picked = initialDate ??
       DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-  var assignUid = rule.parentAUserId;
+  var assignUid = initialAssignedParentId?.trim().isNotEmpty == true
+      ? initialAssignedParentId!.trim()
+      : rule.parentAUserId;
+  if (assignUid != rule.parentAUserId && assignUid != rule.parentBUserId) {
+    assignUid = rule.parentAUserId;
+  }
 
   await showDialog<void>(
     context: context,

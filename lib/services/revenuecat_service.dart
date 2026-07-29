@@ -148,7 +148,8 @@ class RevenueCatService {
 
   static Future<CustomerInfo> purchasePackage(Package package) async {
     await configure();
-    return Purchases.purchasePackage(package);
+    final result = await Purchases.purchase(PurchaseParams.package(package));
+    return result.customerInfo;
   }
 
   static Future<CustomerInfo> restorePurchases() async {

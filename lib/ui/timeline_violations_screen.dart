@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
-import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../design/design.dart';
@@ -14,6 +13,7 @@ import '../services/case_event_service.dart';
 import '../services/case_timeline_service.dart';
 import '../services/export_service.dart';
 import '../services/timeline_violation_filter.dart';
+import 'pdf_preview_screen.dart';
 import 'widgets/attorney_case_switcher.dart';
 import 'widgets/empty_state_panel.dart';
 import 'widgets/trust_elements.dart';
@@ -75,14 +75,23 @@ class _TimelineViolationsScreenState extends State<TimelineViolationsScreen> {
       childrenCount: 0,
       rows: rows,
     );
-    await Printing.sharePdf(
-        bytes: pdfBytes, filename: 'violations_${widget.caseId}.pdf');
     final csvBytes = ExportService.buildCsv(rows);
     await Clipboard.setData(
         ClipboardData(text: String.fromCharCodes(csvBytes)));
     if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PDFPreviewScreen(
+          initialBytes: pdfBytes,
+          title: 'Violations export',
+        ),
+      ),
+    );
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('PDF shared and CSV copied to clipboard.')),
+      const SnackBar(
+        content: Text('CSV copied. Review the PDF, then print or share.'),
+      ),
     );
   }
 

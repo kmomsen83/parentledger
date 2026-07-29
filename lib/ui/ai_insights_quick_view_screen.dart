@@ -345,7 +345,7 @@ offset: const Offset(0, 16),
 ),
 child: const Center(
 child: Text(
-"Open AI Fairness",
+"Open Ryno Fairness",
 style: TextStyle(
 color: Colors.white,
 fontWeight: FontWeight.w800,

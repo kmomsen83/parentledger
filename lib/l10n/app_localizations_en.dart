@@ -3417,13 +3417,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get couldNotOpenMaps_legal => 'Could Not Open Maps';
 
   @override
-  String get viewAllThreads_neutral => 'View All Threads';
+  String get viewAllThreads_neutral => 'Open messages';
 
   @override
-  String get viewAllThreads_professional => 'View All Threads';
+  String get viewAllThreads_professional => 'Open messages';
 
   @override
-  String get viewAllThreads_legal => 'View All Threads';
+  String get viewAllThreads_legal => 'Open messages';
 
   @override
   String get documentUploaded_neutral => 'Document Uploaded';

@@ -21,24 +21,27 @@ import '../onboarding/onboarding_steps.dart';
 import '../l10n/tone_models.dart';
 import '../l10n/tone_string_resolver.g.dart';
 import '../providers/case_context.dart';
+import '../providers/locale_preference.dart';
 import '../services/crashlytics_service.dart';
 import '../services/event_coverage_validator.dart';
 import '../providers/tone_preference.dart';
 import '../services/firestore_fields.dart';
 import '../services/premium_sync_service.dart';
 import '../services/profile_media_service.dart';
+import '../services/push_notification_service.dart';
 import '../services/revenuecat_service.dart';
 import '../services/subscription_user_firestore_sync.dart';
 import '../services/server_billing_sync.dart';
 import '../services/subscription_navigation_service.dart';
 import '../util/platform_detect.dart';
 import 'children_list_screen.dart';
-import 'expenses_list_screen.dart';
 import 'entry_screen.dart';
 import 'enter_invite_code_screen.dart';
+import 'finance/finance_nav.dart';
 import 'help_center_screen.dart';
 import 'coparent_invite_sheet.dart';
 import 'invite_attorney_sheet.dart';
+import 'parent/pending_attorney_access_screen.dart';
 import '../services/coparent_invite_code_service.dart';
 import '../services/invite_link_service.dart';
 import 'invite_phone_sheet.dart';
@@ -407,10 +410,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }, SetOptions(merge: true));
         await ServerBillingSync.applyCounselSubscriptionDefaults();
       } else {
+        final existingCaseId =
+            (session.caseId ?? '').trim().isNotEmpty ? session.caseId!.trim() : null;
         await ref.set(<String, dynamic>{
           'role': 'parent',
           'accountType': 'parent',
-          'onboardingStep': OnboardingSteps.onboardingComplete,
+          // Without a case, send them through family workspace setup.
+          'onboardingStep': existingCaseId != null
+              ? OnboardingSteps.onboardingComplete
+              : OnboardingSteps.profileComplete,
         }, SetOptions(merge: true));
       }
       if (!context.mounted) return;
@@ -609,12 +617,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           if (i == 0) {
             _popOrOpenDashboard();
           } else if (i == 1) {
-            Navigator.push<void>(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const ExpensesListScreen(),
-              ),
-            );
+            unawaited(FinanceNav.openExpensesHub(context));
           }
         },
         items: const [
@@ -729,6 +732,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           onTap: () => showInviteAttorneySheet(context),
                         ),
                         const SizedBox(height: 12),
+                        _ProfileTile(
+                          icon: Icons.verified_user_outlined,
+                          title: 'Attorney access requests',
+                          subtitle:
+                              'Review attorneys asking to view your case',
+                          onTap: () {
+                            Navigator.push<void>(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    const PendingAttorneyAccessScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
                       ],
                       _ProfileTile(
                         icon: Icons.pin_outlined,
@@ -746,6 +765,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                           );
                         },
+                      ),
+                      const SizedBox(height: 12),
+                      _ProfileTile(
+                        icon: Icons.account_balance_wallet_outlined,
+                        title: 'Financial settings',
+                        subtitle: 'Payments, reports, disclosures',
+                        onTap: () => FinanceNav.openFinancialSettings(context),
                       ),
                       const SizedBox(height: 12),
                       _ProfileTile(
@@ -862,6 +888,68 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                       const SizedBox(height: 22),
+                      const _SectionTitle('Language / Idioma'),
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey<String>(
+                            context.watch<LocalePreference>().override
+                                    ?.toLanguageTag() ??
+                                'system',
+                          ),
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: PLDesign.card,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: PLDesign.border),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: PLDesign.border),
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 4,
+                            ),
+                          ),
+                          initialValue: context
+                                  .watch<LocalePreference>()
+                                  .override
+                                  ?.toLanguageTag() ??
+                              'system',
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'system',
+                              child: Text('System default'),
+                            ),
+                            ...LocalePreference.supported.map(
+                              (locale) => DropdownMenuItem(
+                                value: locale.toLanguageTag(),
+                                child: Text(LocalePreference.labelFor(locale)),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) async {
+                            if (v == null) return;
+                            if (v == 'system') {
+                              await context
+                                  .read<LocalePreference>()
+                                  .setOverride(null);
+                              return;
+                            }
+                            final parts = v.split('-');
+                            final locale = parts.length == 1
+                                ? Locale(parts[0])
+                                : Locale(parts[0], parts[1]);
+                            await context
+                                .read<LocalePreference>()
+                                .setOverride(locale);
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 22),
                       _SectionTitle('Subscription'),
                       const SizedBox(height: 10),
                       if (session.isAttorney)
@@ -888,6 +976,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ],
                       const SizedBox(height: 22),
+                      _SectionTitle('Notifications'),
+                      const SizedBox(height: 10),
+                      if (!kIsWeb)
+                        _ProfileTile(
+                          icon: Icons.notifications_active_outlined,
+                          title: 'Phone alerts',
+                          subtitle:
+                              'Allow lock-screen notifications for messages and expenses',
+                          onTap: () async {
+                            final ok = await PushNotificationService
+                                .requestPermissionAndRegister();
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  ok
+                                      ? 'Phone notifications are enabled.'
+                                      : 'Notifications were denied. Enable them in system Settings.',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          },
+                        ),
+                      if (!kIsWeb) const SizedBox(height: 22),
                       _SectionTitle('Account'),
                       const SizedBox(height: 10),
                       _ProfileTile(
@@ -1262,13 +1375,13 @@ class _AttorneyProfessionalAccessCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Attorney Professional Access',
+            'Attorney Professional Access — Free',
             style: PLDesign.sectionTitle.copyWith(fontSize: 20),
           ),
           const SizedBox(height: 8),
           Text(
-            'Counsel workspace is enabled. Store billing and parent subscription '
-            'options are hidden — you have full professional access to case tools.',
+            'Attorneys never pay. Counsel Pro is complimentary: full case tools, '
+            'Ryno AI, exports, and hearing prep — with no App Store or Play subscription.',
             style: PLDesign.caption.copyWith(height: 1.35),
           ),
           if (preview.isNotEmpty) ...[

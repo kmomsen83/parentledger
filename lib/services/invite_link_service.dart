@@ -389,6 +389,15 @@ class InviteLinkService {
     pendingInviteCode.value = null;
   }
 
+  /// Queue a manually entered invite code (e.g. signed-out login screen)
+  /// so [AppRouter] can auto-route after authentication.
+  static Future<void> queuePendingInviteCode(String code) async {
+    final compact = code.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (compact.isEmpty) return;
+    pendingInviteCode.value = compact;
+    await _persistPendingInviteCode(compact);
+  }
+
   static Future<void> dispose() async {
     await _sub?.cancel();
     _sub = null;

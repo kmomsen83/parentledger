@@ -1,27 +1,17 @@
 /**
- * Gemini-backed AI callables — API key from legacy runtime config:
- * `firebase functions:config:set gemini.key="YOUR_KEY"`
+ * Ryno / MGE AI callables — model access only via MgeAiOrchestrator.
+ * Underlying provider is Gemini (temporary); never expose provider names to clients.
  */
-import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
-import { config } from "firebase-functions";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 
+import { geminiApiKey } from "./ai/gemini_secret";
+import { getMgeOrchestrator, SchemaType } from "./ai/mge_orchestrator";
+import { RYNO_USER_ERROR } from "./ai/types";
 import { requireAuthUid } from "./callable_auth";
 
-const MODEL_ID = "gemini-1.5-pro";
-const MAX_INPUT_CHARS = 100_000;
+const geminiCallableOpts = { secrets: [geminiApiKey] };
 
-function getGeminiKey(): string {
-  const raw = config() as { gemini?: { key?: string } };
-  const key = raw.gemini?.key;
-  if (!key || typeof key !== "string" || !key.trim()) {
-    throw new HttpsError(
-      "failed-precondition",
-      "Gemini API key is not configured. Set gemini.key via Firebase functions config."
-    );
-  }
-  return key.trim();
-}
+const MAX_INPUT_CHARS = 100_000;
 
 function clampText(input: unknown, label: string): string {
   const s = typeof input === "string" ? input : String(input ?? "");
@@ -76,19 +66,44 @@ function parseJsonObject<T>(text: string, context: string): T {
         // fall through
       }
     }
-    throw new HttpsError("internal", `${context}: could not parse model JSON.`);
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
 }
 
-export const generateCourtSummary = onCall(async (request) => {
+function platformFromRequest(request: { data?: unknown }): string | null {
+  const d = (request.data ?? {}) as Record<string, unknown>;
+  const p = d["platform"] ?? d["clientPlatform"];
+  return typeof p === "string" ? p.slice(0, 40) : null;
+}
+
+function appVersionFromRequest(request: { data?: unknown }): string | null {
+  const d = (request.data ?? {}) as Record<string, unknown>;
+  const v = d["appVersion"];
+  return typeof v === "string" ? v.slice(0, 40) : null;
+}
+
+export const generateCourtSummary = onCall(geminiCallableOpts, async (request) => {
   const uid = requireAuthUid(request);
-  void uid;
   const messages = normalizeMessagesField(request.data?.messages, "messages");
 
-  const genAI = new GoogleGenerativeAI(getGeminiKey());
-  const model = genAI.getGenerativeModel({
-    model: MODEL_ID,
-    generationConfig: {
+  const prompt =
+    "You are Ryno inside ParentLedger. Summarize this co-parenting conversation for court. Be factual, neutral, chronological. No opinions.\n" +
+    "Never mention other AI brands. Output at most 5 bullet points (each starting with '- '). No paragraphs beyond those bullets.\n\n" +
+    "CONVERSATION:\n" +
+    messages;
+
+  const orch = getMgeOrchestrator();
+  const result = await orch.generate({
+    ctx: {
+      requestingUserId: uid,
+      requestingRole: "parent",
+      featureType: "courtSummary",
+      operationType: "generateCourtSummary",
+      platform: platformFromRequest(request),
+      appVersion: appVersionFromRequest(request),
+    },
+    request: {
+      prompt,
       temperature: 0.2,
       maxOutputTokens: 768,
       responseMimeType: "application/json",
@@ -100,40 +115,42 @@ export const generateCourtSummary = onCall(async (request) => {
         required: ["summary"],
       },
     },
+    routingReason: "featureOptimized",
   });
 
-  const prompt =
-    "Summarize this co-parenting conversation for court. Be factual, neutral, chronological. No opinions.\n" +
-    "Output at most 5 bullet points (each starting with '- '). No paragraphs beyond those bullets.\n\n" +
-    "CONVERSATION:\n" +
-    messages;
-
-  let text: string;
-  try {
-    const res = await model.generateContent(prompt);
-    text = res.response.text();
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new HttpsError("internal", `Court summary generation failed: ${msg}`);
-  }
-
-  const parsed = parseJsonObject<{ summary?: string }>(text, "Court summary");
+  const parsed = parseJsonObject<{ summary?: string }>(result.text, "Court summary");
   const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
   if (!summary) {
-    throw new HttpsError("internal", "Court summary: empty summary in model output.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
-  return { summary };
+  return { summary, aiRequestId: result.aiRequestId };
 });
 
-export const analyzeFairness = onCall(async (request) => {
+export const analyzeFairness = onCall(geminiCallableOpts, async (request) => {
   const uid = requireAuthUid(request);
-  void uid;
   const proposal = clampText(request.data?.proposal, "proposal");
 
-  const genAI = new GoogleGenerativeAI(getGeminiKey());
-  const model = genAI.getGenerativeModel({
-    model: MODEL_ID,
-    generationConfig: {
+  const prompt =
+    "You are Ryno inside ParentLedger. Analyze this custody or scheduling proposal for fairness.\n" +
+    "Never mention other AI brands. Return JSON with:\n" +
+    "- score: number from 0 (very unfair) to 100 (very fair)\n" +
+    "- result: exactly one of: fair | unfair | balanced\n" +
+    "- reasoning: exactly one concise sentence (no second sentence)\n\n" +
+    "PROPOSAL:\n" +
+    proposal;
+
+  const orch = getMgeOrchestrator();
+  const result = await orch.generate({
+    ctx: {
+      requestingUserId: uid,
+      requestingRole: "parent",
+      featureType: "fairnessAnalysis",
+      operationType: "analyzeFairness",
+      platform: platformFromRequest(request),
+      appVersion: appVersionFromRequest(request),
+    },
+    request: {
+      prompt,
       temperature: 0.15,
       maxOutputTokens: 512,
       responseMimeType: "application/json",
@@ -147,85 +164,46 @@ export const analyzeFairness = onCall(async (request) => {
         required: ["score", "result", "reasoning"],
       },
     },
+    routingReason: "featureOptimized",
   });
-
-  const prompt =
-    "Analyze this custody or scheduling proposal for fairness.\n" +
-    "Return JSON with:\n" +
-    "- score: number from 0 (very unfair) to 100 (very fair)\n" +
-    "- result: exactly one of: fair | unfair | balanced\n" +
-    "- reasoning: exactly one concise sentence (no second sentence)\n\n" +
-    "PROPOSAL:\n" +
-    proposal;
-
-  let text: string;
-  try {
-    const res = await model.generateContent(prompt);
-    text = res.response.text();
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new HttpsError("internal", `Fairness analysis failed: ${msg}`);
-  }
 
   const parsed = parseJsonObject<{
     score?: unknown;
     result?: string;
     reasoning?: string;
-  }>(text, "Fairness analysis");
+  }>(result.text, "Fairness analysis");
 
   const scoreNum = typeof parsed.score === "number" ? parsed.score : Number(parsed.score);
   if (!Number.isFinite(scoreNum) || scoreNum < 0 || scoreNum > 100) {
-    throw new HttpsError("internal", "Fairness analysis: invalid score.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
 
   const resultRaw = (parsed.result ?? "").toString().trim().toLowerCase();
   if (resultRaw !== "fair" && resultRaw !== "unfair" && resultRaw !== "balanced") {
-    throw new HttpsError("internal", "Fairness analysis: invalid result label.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
 
   const reasoning = typeof parsed.reasoning === "string" ? parsed.reasoning.trim() : "";
   if (!reasoning) {
-    throw new HttpsError("internal", "Fairness analysis: empty reasoning.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
 
   return {
     score: scoreNum,
     result: resultRaw,
     reasoning,
+    aiRequestId: result.aiRequestId,
   };
 });
 
 /** Single-message tone / flag for legal logging (no client-side keyword rules). */
-export const classifyCoParentMessage = onCall(async (request) => {
+export const classifyCoParentMessage = onCall(geminiCallableOpts, async (request) => {
   const uid = requireAuthUid(request);
-  void uid;
   const text = clampText(request.data?.text, "text");
 
-  const genAI = new GoogleGenerativeAI(getGeminiKey());
-  const model = genAI.getGenerativeModel({
-    model: MODEL_ID,
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens: 1024,
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: SchemaType.OBJECT,
-        properties: {
-          legalFlag: {
-            type: SchemaType.STRING,
-            enum: ["none", "hostile", "non-compliant"],
-          },
-          warnBeforeSend: { type: SchemaType.BOOLEAN },
-          neutralRewrite: { type: SchemaType.STRING },
-        },
-        required: ["legalFlag", "warnBeforeSend", "neutralRewrite"],
-      },
-    },
-  });
-
   const prompt =
-    "You review a single co-parent message for a court-grade communication log.\n" +
-    "Return JSON only:\n" +
+    "You are Ryno inside ParentLedger. Review a single co-parent message for a court-grade communication log.\n" +
+    "Never mention other AI brands. Return JSON only:\n" +
     "- legalFlag: none | hostile | non-compliant\n" +
     "  (hostile = personal attacks, insults, threats; non-compliant = refusal to follow schedule/court/order language without personal attack; none = neither.)\n" +
     "- warnBeforeSend: true if the sender should pause before sending due to escalation risk.\n" +
@@ -233,24 +211,36 @@ export const classifyCoParentMessage = onCall(async (request) => {
     "MESSAGE:\n" +
     text;
 
-  let rawText: string;
-  try {
-    const res = await model.generateContent(prompt);
-    rawText = res.response.text();
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new HttpsError("internal", `Message classification failed: ${msg}`);
-  }
+  const orch = getMgeOrchestrator();
+  const result = await orch.generate({
+    ctx: {
+      requestingUserId: uid,
+      requestingRole: "parent",
+      featureType: "messageClassification",
+      operationType: "classifyCoParentMessage",
+      platform: platformFromRequest(request),
+      appVersion: appVersionFromRequest(request),
+    },
+    request: {
+      prompt,
+      // Fast model — pre-send coaching must stay snappy.
+      model: "gemini-3.1-flash-lite",
+      temperature: 0.1,
+      maxOutputTokens: 256,
+      responseMimeType: "application/json",
+    },
+    routingReason: "featureOptimized",
+  });
 
   const parsed = parseJsonObject<{
     legalFlag?: string;
     warnBeforeSend?: unknown;
     neutralRewrite?: string;
-  }>(rawText, "Message classification");
+  }>(result.text, "Message classification");
 
   const flagRaw = (parsed.legalFlag ?? "none").toString().trim().toLowerCase();
   if (flagRaw !== "none" && flagRaw !== "hostile" && flagRaw !== "non-compliant") {
-    throw new HttpsError("internal", "Classification: invalid legalFlag.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
 
   const warn =
@@ -267,20 +257,39 @@ export const classifyCoParentMessage = onCall(async (request) => {
     legalFlag: legalFlagOut,
     warnBeforeSend: warn,
     neutralRewrite: neutral.length > 0 ? neutral : null,
+    aiRequestId: result.aiRequestId,
   };
 });
 
 type ViolationRow = { type: string; description: string };
 
-export const detectViolations = onCall(async (request) => {
+export const detectViolations = onCall(geminiCallableOpts, async (request) => {
   const uid = requireAuthUid(request);
-  void uid;
   const messages = normalizeMessagesField(request.data?.messages, "messages");
 
-  const genAI = new GoogleGenerativeAI(getGeminiKey());
-  const model = genAI.getGenerativeModel({
-    model: MODEL_ID,
-    generationConfig: {
+  const prompt =
+    "Analyze the conversation and identify:\n" +
+    "- missed obligations\n" +
+    "- lateness\n" +
+    "- aggression\n" +
+    "- non-compliance\n\n" +
+    "Return JSON object with key violations: array of { type, description }.\n" +
+    "Use concise type labels. If none found, return an empty violations array.\n\n" +
+    "CONVERSATION:\n" +
+    messages;
+
+  const orch = getMgeOrchestrator();
+  const result = await orch.generate({
+    ctx: {
+      requestingUserId: uid,
+      requestingRole: "parent",
+      featureType: "violationDetection",
+      operationType: "detectViolations",
+      platform: platformFromRequest(request),
+      appVersion: appVersionFromRequest(request),
+    },
+    request: {
+      prompt,
       temperature: 0.1,
       maxOutputTokens: 8192,
       responseMimeType: "application/json",
@@ -302,39 +311,18 @@ export const detectViolations = onCall(async (request) => {
         required: ["violations"],
       },
     },
+    routingReason: "featureOptimized",
   });
 
-  const prompt =
-    "Analyze the conversation and identify:\n" +
-    "- missed obligations\n" +
-    "- lateness\n" +
-    "- aggression\n" +
-    "- non-compliance\n\n" +
-    "Return JSON object with key violations: array of { type, description }.\n" +
-    "Use concise type labels. If none found, return an empty violations array.\n\n" +
-    "CONVERSATION:\n" +
-    messages;
-
-  let text: string;
-  try {
-    const res = await model.generateContent(prompt);
-    text = res.response.text();
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new HttpsError("internal", `Violation detection failed: ${msg}`);
-  }
-
-  const parsed = parseJsonObject<{ violations?: unknown }>(text, "Violation detection");
+  const parsed = parseJsonObject<{ violations?: unknown }>(result.text, "Violation detection");
   const rawList = parsed.violations;
   if (!Array.isArray(rawList)) {
-    throw new HttpsError("internal", "Violation detection: violations must be an array.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
 
   const violations: ViolationRow[] = [];
   for (const row of rawList) {
-    if (!row || typeof row !== "object") {
-      continue;
-    }
+    if (!row || typeof row !== "object") continue;
     const o = row as Record<string, unknown>;
     const type = typeof o.type === "string" ? o.type.trim() : "";
     const description = typeof o.description === "string" ? o.description.trim() : "";
@@ -343,18 +331,33 @@ export const detectViolations = onCall(async (request) => {
     }
   }
 
-  return { violations };
+  return { violations, aiRequestId: result.aiRequestId };
 });
 
-export const detectCompliance = onCall(async (request) => {
+export const detectCompliance = onCall(geminiCallableOpts, async (request) => {
   const uid = requireAuthUid(request);
-  void uid;
   const messages = normalizeMessagesField(request.data?.messages, "messages");
 
-  const genAI = new GoogleGenerativeAI(getGeminiKey());
-  const model = genAI.getGenerativeModel({
-    model: MODEL_ID,
-    generationConfig: {
+  const prompt =
+    "You are Ryno inside ParentLedger. Review this co-parenting message thread for compliance and communication risk.\n" +
+    "Never mention other AI brands. Return JSON:\n" +
+    "- riskLevel: low | medium | high (overall risk)\n" +
+    "- issues: at most 3 short human-readable issue strings (empty array if none; never more than 3)\n\n" +
+    "CONVERSATION:\n" +
+    messages;
+
+  const orch = getMgeOrchestrator();
+  const result = await orch.generate({
+    ctx: {
+      requestingUserId: uid,
+      requestingRole: "parent",
+      featureType: "complianceScan",
+      operationType: "detectCompliance",
+      platform: platformFromRequest(request),
+      appVersion: appVersionFromRequest(request),
+    },
+    request: {
+      prompt,
       temperature: 0.12,
       maxOutputTokens: 768,
       responseMimeType: "application/json",
@@ -370,43 +373,25 @@ export const detectCompliance = onCall(async (request) => {
         required: ["riskLevel", "issues"],
       },
     },
+    routingReason: "featureOptimized",
   });
 
-  const prompt =
-    "Review this co-parenting message thread for compliance and communication risk.\n" +
-    "Return JSON:\n" +
-    "- riskLevel: low | medium | high (overall risk)\n" +
-    "- issues: at most 3 short human-readable issue strings (empty array if none; never more than 3)\n\n" +
-    "CONVERSATION:\n" +
-    messages;
-
-  let text: string;
-  try {
-    const res = await model.generateContent(prompt);
-    text = res.response.text();
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new HttpsError("internal", `Compliance scan failed: ${msg}`);
-  }
-
   const parsed = parseJsonObject<{ riskLevel?: string; issues?: unknown }>(
-    text,
+    result.text,
     "Compliance detection"
   );
   const risk = (parsed.riskLevel ?? "").toString().trim().toLowerCase();
   if (risk !== "low" && risk !== "medium" && risk !== "high") {
-    throw new HttpsError("internal", "Compliance: invalid riskLevel.");
+    throw new HttpsError("internal", RYNO_USER_ERROR);
   }
   const rawIssues = parsed.issues;
   const issues: string[] = [];
   if (Array.isArray(rawIssues)) {
     for (const row of rawIssues) {
       const s = typeof row === "string" ? row.trim() : String(row ?? "").trim();
-      if (s) {
-        issues.push(s);
-      }
+      if (s) issues.push(s);
     }
   }
 
-  return { riskLevel: risk, issues };
+  return { riskLevel: risk, issues, aiRequestId: result.aiRequestId };
 });

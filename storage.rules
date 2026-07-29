@@ -73,11 +73,28 @@ service firebase.storage {
     /// Case library uploads — attorneys may write only under `documents/` (Firestore rules gate metadata).
     match /cases/{caseId}/documents/{docId}/{fileName} {
       allow read: if canReadCaseStorage(caseId);
+      // Align with CounselAccessPolicy.maxAttorneyUploadBytes (50 MiB).
       allow write: if request.auth != null
-        && request.resource.size < 25 * 1024 * 1024
+        && request.resource.size < 50 * 1024 * 1024
         && (
           canWriteCaseStorage(caseId)
           || attorneyCaseLink(caseId) != null
+        );
+    }
+
+    /// Schema-v1 finance expense receipts / supporting docs (JPG/PNG/HEIC/PDF).
+    /// Metadata is registered via [attachFinanceExpenseDocument]; originals are never overwritten.
+    match /cases/{caseId}/expenses/{expenseId}/documents/{fileName} {
+      allow read: if canReadCaseStorage(caseId);
+      allow write: if canWriteCaseStorage(caseId)
+        && request.resource.size < 25 * 1024 * 1024
+        && request.resource.size > 0
+        && (
+          request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'image/png'
+          || request.resource.contentType == 'image/heic'
+          || request.resource.contentType == 'image/heif'
+          || request.resource.contentType == 'application/pdf'
         );
     }
 
@@ -137,6 +154,39 @@ service firebase.storage {
       allow write: if request.auth != null
         && request.auth.uid == userId
         && request.resource.size < 25 * 1024 * 1024;
+    }
+
+    /// Attorney → client one-way message attachments.
+    /// Draft must exist first; metadata registered via Cloud Functions.
+    match /attorney_messages/{messageId}/{fileName} {
+      function attorneyMessageDoc() {
+        return firestore.get(
+          /databases/(default)/documents/attorney_messages/$(messageId)
+        ).data;
+      }
+      function canAccessAttorneyMessage() {
+        let m = attorneyMessageDoc();
+        return m != null && (
+          m.attorneyId == request.auth.uid
+          || (
+            m.clientId == request.auth.uid
+            && m.status in ['sent', 'delivered', 'read']
+          )
+        );
+      }
+      allow read: if request.auth != null && canAccessAttorneyMessage();
+      allow write: if request.auth != null
+        && attorneyMessageDoc().attorneyId == request.auth.uid
+        && request.resource.size < 50 * 1024 * 1024
+        && request.resource.size > 0
+        && fileName.size() < 200
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          || request.resource.contentType == 'image/png'
+          || request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'image/jpg'
+        );
     }
   }
 }

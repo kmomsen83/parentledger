@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'counsel_portal_cache.dart';
+
 class AttorneyCaseStatus {
   const AttorneyCaseStatus({
     required this.needsAttention,
@@ -19,25 +21,14 @@ class AttorneyCaseStatus {
   final bool needsAttention;
   final int issueCount;
   final DateTime? lastActivityAt;
-
-  /// Timeline events with type `exchange_missed` (recent window).
   final int missedExchangeCount;
-
-  /// Messages with hostile / non-compliant legal flags (recent window).
   final int flaggedMessageCount;
-
-  /// Unpaid expense rows (capped query).
   final int unpaidExpenseCount;
-
-  /// 0–100 case health snapshot for counsel dashboards.
   final double healthScore;
-
-  /// From `cases/{caseId}/insights/risk` — drives activity / spike signals.
   final int? riskScore;
   final String? riskLevel;
   final String riskTrend;
 
-  /// One-line summary for client cards (counts concrete risks).
   String get keyStatSummary {
     final parts = <String>[];
     if (missedExchangeCount > 0) {
@@ -85,28 +76,192 @@ class AttorneyCaseStatusService {
 
   static final _db = FirebaseFirestore.instance;
 
-  static Future<AttorneyCaseStatus> compute(String caseId) async {
+  static Future<AttorneyCaseStatus> compute(
+    String caseId, {
+    Map<String, dynamic>? caseData,
+  }) async {
+    final cacheKey =
+        CounselPortalCache.instance.keyFor('status', caseId: caseId);
+    final hit =
+        CounselPortalCache.instance.get<AttorneyCaseStatus>(cacheKey);
+    if (hit != null) return hit;
+    try {
+      final status = await _computeInner(caseId, caseData: caseData);
+      CounselPortalCache.instance.set(
+        cacheKey,
+        status,
+        ttl: CounselPortalCache.statusTtl,
+      );
+      return status;
+    } catch (_) {
+      return const AttorneyCaseStatus(
+        needsAttention: false,
+        issueCount: 0,
+        lastActivityAt: null,
+        missedExchangeCount: 0,
+        flaggedMessageCount: 0,
+        unpaidExpenseCount: 0,
+        healthScore: 100,
+        riskScore: null,
+        riskLevel: null,
+        riskTrend: 'stable',
+      );
+    }
+  }
+
+  /// Cheaper status for list/search surfaces — fewer reads, capped windows.
+  static Future<AttorneyCaseStatus> computeLight(
+    String caseId, {
+    Map<String, dynamic>? caseData,
+  }) async {
+    final cacheKey = CounselPortalCache.instance
+        .keyFor('status', caseId: caseId, extra: 'light');
+    final hit =
+        CounselPortalCache.instance.get<AttorneyCaseStatus>(cacheKey);
+    if (hit != null) return hit;
+    try {
+      final caseRef = _db.collection('cases').doc(caseId);
+      final caseMap = caseData ??
+          (await caseRef.get()).data() ??
+          <String, dynamic>{};
+      final complianceRaw = caseMap['complianceScore'];
+      final complianceScore =
+          complianceRaw is num ? complianceRaw.toDouble() : null;
+
+      final timelineFut = caseRef
+          .collection('timeline')
+          .orderBy('timestamp', descending: true)
+          .limit(40)
+          .get();
+      final expensesFut = () async {
+        try {
+          return await caseRef
+              .collection('expenses')
+              .where('paid', isEqualTo: false)
+              .limit(30)
+              .get();
+        } catch (_) {
+          return await caseRef.collection('expenses').limit(40).get();
+        }
+      }();
+      final riskFut = caseRef.collection('insights').doc('risk').get();
+
+      final timelineSnap = await timelineFut;
+      final expensesSnap = await expensesFut;
+      final riskSnap = await riskFut;
+
+      DateTime? lastActivity;
+      var missedExchangeCount = 0;
+      var newViolation = false;
+      for (final d in timelineSnap.docs) {
+        final m = d.data();
+        final ts = m['timestamp'];
+        if (lastActivity == null && ts is Timestamp) {
+          lastActivity = ts.toDate();
+        }
+        final type = (m['type'] ?? '').toString();
+        if (type == 'exchange_missed') missedExchangeCount++;
+        if (type == 'violation_flagged' || type == 'exchange_missed') {
+          newViolation = true;
+        }
+      }
+
+      var unpaidExpenseCount = 0;
+      for (final d in expensesSnap.docs) {
+        final m = d.data();
+        final paid = m['paid'] == true || m['status'] == 'paid';
+        if (!paid) unpaidExpenseCount++;
+      }
+
+      final risk = riskSnap.data();
+      final riskTrendRaw = (risk?['riskTrend'] ?? 'stable').toString();
+      final riskTrend = riskTrendRaw.isEmpty ? 'stable' : riskTrendRaw;
+      final issueCount = (newViolation ? 1 : 0) +
+          (unpaidExpenseCount > 0 ? 1 : 0) +
+          (riskTrend == 'up' ? 1 : 0);
+
+      final status = AttorneyCaseStatus(
+        needsAttention: issueCount > 0,
+        issueCount: issueCount,
+        lastActivityAt: lastActivity,
+        missedExchangeCount: missedExchangeCount,
+        flaggedMessageCount: 0,
+        unpaidExpenseCount: unpaidExpenseCount,
+        healthScore: AttorneyCaseStatus._deriveHealthScore(
+          complianceScore: complianceScore,
+          missedExchangeCount: missedExchangeCount,
+          flaggedMessageCount: 0,
+          unpaidExpenseCount: unpaidExpenseCount,
+          issueCount: issueCount,
+        ),
+        riskScore: risk?['riskScore'] is num
+            ? (risk!['riskScore'] as num).round()
+            : null,
+        riskLevel: risk?['riskLevel']?.toString().trim().isEmpty == true
+            ? null
+            : risk?['riskLevel']?.toString().trim(),
+        riskTrend: riskTrend,
+      );
+      CounselPortalCache.instance.set(
+        cacheKey,
+        status,
+        ttl: CounselPortalCache.statusTtl,
+      );
+      return status;
+    } catch (_) {
+      return const AttorneyCaseStatus(
+        needsAttention: false,
+        issueCount: 0,
+        lastActivityAt: null,
+        missedExchangeCount: 0,
+        flaggedMessageCount: 0,
+        unpaidExpenseCount: 0,
+        healthScore: 100,
+        riskScore: null,
+        riskLevel: null,
+        riskTrend: 'stable',
+      );
+    }
+  }
+
+  static Future<AttorneyCaseStatus> _computeInner(
+    String caseId, {
+    Map<String, dynamic>? caseData,
+  }) async {
     final caseRef = _db.collection('cases').doc(caseId);
-    final caseSnap = await caseRef.get();
-    final caseMap = caseSnap.data() ?? <String, dynamic>{};
+    final caseMap = caseData ??
+        (await caseRef.get()).data() ??
+        <String, dynamic>{};
     final complianceRaw = caseMap['complianceScore'];
     final complianceScore =
         complianceRaw is num ? complianceRaw.toDouble() : null;
 
-    final timelineSnap = await caseRef
+    // Independent reads in parallel — was sequential (~4 round-trips).
+    final timelineFut = caseRef
         .collection('timeline')
         .orderBy('timestamp', descending: true)
-        .limit(120)
+        .limit(60)
         .get();
-    final expensesSnap = await caseRef.collection('expenses').limit(200).get();
-    final msgSnap = await caseRef
-        .collection('conversations')
-        .doc('primary')
-        .collection('messages')
-        .where('legalFlag', whereIn: ['hostile', 'non-compliant'])
-        .limit(20)
-        .get();
-    final riskSnap = await caseRef.collection('insights').doc('risk').get();
+    final expensesFut = caseRef.collection('expenses').limit(80).get();
+    final flaggedFut = () async {
+      try {
+        return await caseRef
+            .collection('conversations')
+            .doc('primary')
+            .collection('messages')
+            .where('legalFlag', whereIn: ['hostile', 'non-compliant'])
+            .limit(20)
+            .get();
+      } catch (_) {
+        return null;
+      }
+    }();
+    final riskFut = caseRef.collection('insights').doc('risk').get();
+
+    final timelineSnap = await timelineFut;
+    final expensesSnap = await expensesFut;
+    final msgSnap = await flaggedFut;
+    final riskSnap = await riskFut;
 
     DateTime? lastActivity;
     var missedExchangeCount = 0;
@@ -133,15 +288,13 @@ class AttorneyCaseStatusService {
       if (!paid) unpaidExpenseCount++;
     }
 
-    final flaggedMessageCount = msgSnap.docs.length;
+    final flaggedMessageCount = msgSnap?.docs.length ?? 0;
     final risk = riskSnap.data();
     final riskTrendRaw = (risk?['riskTrend'] ?? 'stable').toString();
-    final riskTrend =
-        riskTrendRaw.isEmpty ? 'stable' : riskTrendRaw;
+    final riskTrend = riskTrendRaw.isEmpty ? 'stable' : riskTrendRaw;
     final complianceDrop = riskTrend == 'up';
     final riskScoreRaw = risk?['riskScore'];
-    final riskScore =
-        riskScoreRaw is num ? riskScoreRaw.round() : null;
+    final riskScore = riskScoreRaw is num ? riskScoreRaw.round() : null;
     final riskLevelRaw = risk?['riskLevel'];
     final riskLevel = riskLevelRaw?.toString().trim();
 
@@ -149,24 +302,21 @@ class AttorneyCaseStatusService {
         (unpaidExpenseCount > 0 ? 1 : 0) +
         (flaggedMessageCount > 0 ? 1 : 0) +
         (complianceDrop ? 1 : 0);
-    final needsAttention = issueCount > 0;
-
-    final healthScore = AttorneyCaseStatus._deriveHealthScore(
-      complianceScore: complianceScore,
-      missedExchangeCount: missedExchangeCount,
-      flaggedMessageCount: flaggedMessageCount,
-      unpaidExpenseCount: unpaidExpenseCount,
-      issueCount: issueCount,
-    );
 
     return AttorneyCaseStatus(
-      needsAttention: needsAttention,
+      needsAttention: issueCount > 0,
       issueCount: issueCount,
       lastActivityAt: lastActivity,
       missedExchangeCount: missedExchangeCount,
       flaggedMessageCount: flaggedMessageCount,
       unpaidExpenseCount: unpaidExpenseCount,
-      healthScore: healthScore,
+      healthScore: AttorneyCaseStatus._deriveHealthScore(
+        complianceScore: complianceScore,
+        missedExchangeCount: missedExchangeCount,
+        flaggedMessageCount: flaggedMessageCount,
+        unpaidExpenseCount: unpaidExpenseCount,
+        issueCount: issueCount,
+      ),
       riskScore: riskScore,
       riskLevel: riskLevel?.isEmpty == true ? null : riskLevel,
       riskTrend: riskTrend,
@@ -174,9 +324,11 @@ class AttorneyCaseStatusService {
   }
 
   /// Live refresh when the case document or risk insight doc changes.
+  /// Debounced so case+risk snapshot pairs do not double-compute.
   static Stream<AttorneyCaseStatus> watch(String caseId) {
     StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? subCase;
     StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? subRisk;
+    Timer? debounce;
 
     late final StreamController<AttorneyCaseStatus> controller;
     controller = StreamController<AttorneyCaseStatus>(
@@ -185,18 +337,23 @@ class AttorneyCaseStatusService {
         final ref = db.collection('cases').doc(caseId);
         final riskRef = ref.collection('insights').doc('risk');
 
-        Future<void> emit() async {
-          try {
-            final s = await compute(caseId);
-            if (!controller.isClosed) controller.add(s);
-          } catch (_) {}
+        void scheduleEmit() {
+          debounce?.cancel();
+          debounce = Timer(const Duration(milliseconds: 120), () async {
+            try {
+              CounselPortalCache.instance.invalidateCase(caseId);
+              final s = await compute(caseId);
+              if (!controller.isClosed) controller.add(s);
+            } catch (_) {}
+          });
         }
 
-        subCase = ref.snapshots().listen((_) => emit());
-        subRisk = riskRef.snapshots().listen((_) => emit());
-        emit();
+        subCase = ref.snapshots().listen((_) => scheduleEmit());
+        subRisk = riskRef.snapshots().listen((_) => scheduleEmit());
+        scheduleEmit();
       },
       onCancel: () async {
+        debounce?.cancel();
         await subCase?.cancel();
         await subRisk?.cancel();
       },
@@ -205,4 +362,3 @@ class AttorneyCaseStatusService {
     return controller.stream;
   }
 }
-

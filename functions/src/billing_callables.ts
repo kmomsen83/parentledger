@@ -36,7 +36,7 @@ export const markParentContinueFree = onCall(async (request) => {
 
   await userRef.set(
     {
-      onboardingStep: "onboardingComplete",
+      onboardingStep: "onboarding_complete",
       onboardingLimitedAt: FieldValue.serverTimestamp(),
       accessLevel: "free",
       subscriptionStatus: "free",
@@ -66,16 +66,21 @@ export const applyCounselSubscriptionDefaults = onCall(async (request) => {
     );
   }
 
+  // Attorneys never pay — counsel Pro is always free and server-authoritative.
   await userRef.set(
     {
+      role: "attorney",
+      accountType: "attorney",
       subscriptionTier: "attorney_pro",
       subscriptionStatus: "active",
-      accountType: "attorney",
+      accessLevel: "attorney",
+      isPremium: false,
       entitlementFlags: COUNSEL_FLAGS,
       premiumSource: FieldValue.delete(),
+      premiumExpiresAt: FieldValue.delete(),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }
   );
-  return { ok: true };
+  return { ok: true, subscriptionTier: "attorney_pro", billing: "complimentary" };
 });

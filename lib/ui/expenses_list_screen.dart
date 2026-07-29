@@ -11,13 +11,15 @@ import '../providers/case_context.dart';
 import '../services/case_expense_service.dart';
 import '../services/case_switcher_service.dart';
 import '../services/export_service.dart';
-import 'package:printing/printing.dart';
 import 'approve_deny_expense_screen.dart';
-import 'submit_expense_screen.dart';
+import 'finance/finance_nav.dart';
+import 'pdf_preview_screen.dart';
 import 'widgets/attorney_case_switcher.dart';
 import 'widgets/expense_receipt_fullscreen.dart';
-import 'widgets/premium_upgrade_sheet.dart';
 import 'widgets/trust_elements.dart';
+import '../services/finance/feature_flags_service.dart';
+import '../services/finance/finance_expense_service.dart';
+import 'finance/finance_expense_detail_screen.dart';
 
 class ExpensesListScreen extends StatefulWidget {
   const ExpensesListScreen({super.key});
@@ -30,30 +32,42 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
   bool _selectMode = false;
   final Set<String> _selected = <String>{};
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _gateFreeTierParent());
-  }
-
-  Future<void> _gateFreeTierParent() async {
-    if (!mounted) return;
-    final s = context.read<CaseContext>();
-    if (s.isAttorney || s.unlockedParentPremiumFeatures) return;
-    await showPremiumUpgradeSheet(
-      context,
-      feature: DashboardPremiumFeature.expenseLedger,
-    );
-    if (mounted) Navigator.of(context).maybePop();
-  }
-
   Future<void> _openSubmitExpense() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const SubmitExpenseScreen(),
-      ),
-    );
+    await FinanceNav.openCreateExpense(context);
+  }
+
+  Future<void> _openReview(String expenseId, Map<String, dynamic> data) async {
+    FeatureFlagsService.instance.ensureStarted();
+    final flags = await FeatureFlagsService.instance.fetchOnce();
+    if (!mounted) return;
+    final schema = data['schemaVersion'] as int? ?? 0;
+    // Schema-v1 expenses must never use legacy Approve≈paid — even if the
+    // finance flag was toggled off after creation.
+    if (schema >= 1) {
+      if (!FinanceExpenseService.isClientEnabled(flags)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'This expense uses the finance workflow. Enable financial '
+              'expenses to review it, or contact support.',
+            ),
+          ),
+        );
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FinanceExpenseDetailScreen(expenseId: expenseId),
+        ),
+      );
+    } else {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ApproveDenyExpenseScreen(expenseId: expenseId),
+        ),
+      );
+    }
   }
 
   @override
@@ -232,7 +246,8 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                                           imageUrl: receiptUrl,
                                         ),
                                         child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(10),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
                                           child: CachedNetworkImage(
                                             imageUrl: receiptUrl,
                                             width: 52,
@@ -245,7 +260,8 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                                               child: const SizedBox(
                                                 width: 20,
                                                 height: 20,
-                                                child: CircularProgressIndicator(
+                                                child:
+                                                    CircularProgressIndicator(
                                                   strokeWidth: 2,
                                                 ),
                                               ),
@@ -316,72 +332,24 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                                       ),
                                     ),
                                     const Spacer(),
-                                    if (!paid)
-                                      TextButton(
-                                        onPressed: () async {
-                                          if (_selectMode) {
-                                            setState(() {
-                                              if (selected) {
-                                                _selected.remove(doc.id);
-                                              } else {
-                                                _selected.add(doc.id);
-                                              }
-                                            });
-                                            return;
-                                          }
-                                          await Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) =>
-                                                  ApproveDenyExpenseScreen(
-                                                expenseId: doc.id,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        child: Text(context.tTone('review')),
-                                      )
-                                    else
-                                      TextButton(
-                                        onPressed: () async {
-                                          if (_selectMode) {
-                                            setState(() {
-                                              if (selected) {
-                                                _selected.remove(doc.id);
-                                              } else {
-                                                _selected.add(doc.id);
-                                              }
-                                            });
-                                            return;
-                                          }
-                                          try {
-                                            await CaseExpenseService.setPaid(
-                                              caseId: caseId,
-                                              expenseId: doc.id,
-                                              paid: false,
-                                            );
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                const SnackBar(
-                                                  content: Text(
-                                                    'Status changes are recorded for your case history.',
-                                                  ),
-                                                ),
-                                              );
+                                    TextButton(
+                                      onPressed: () async {
+                                        if (_selectMode) {
+                                          setState(() {
+                                            if (selected) {
+                                              _selected.remove(doc.id);
+                                            } else {
+                                              _selected.add(doc.id);
                                             }
-                                          } catch (err) {
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                SnackBar(content: Text('$err')),
-                                              );
-                                            }
-                                          }
-                                        },
-                                        child:
-                                            Text(context.tTone('markUnpaid')),
+                                          });
+                                          return;
+                                        }
+                                        await _openReview(doc.id, e);
+                                      },
+                                      child: Text(
+                                        paid ? 'Open' : context.tTone('review'),
                                       ),
+                                    ),
                                     if (_selectMode)
                                       Checkbox(
                                         value: selected,
@@ -456,19 +424,26 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                                   childrenCount: 0,
                                   rows: rows,
                                 );
-                                await Printing.sharePdf(
-                                  bytes: pdf,
-                                  filename: 'expenses_$caseId.pdf',
-                                );
                                 final csv = ExportService.buildCsv(rows);
                                 await Clipboard.setData(
                                   ClipboardData(
                                       text: String.fromCharCodes(csv)),
                                 );
                                 if (!context.mounted) return;
+                                await Navigator.of(context).push<void>(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => PDFPreviewScreen(
+                                      initialBytes: pdf,
+                                      title: 'Expense export',
+                                    ),
+                                  ),
+                                );
+                                if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
-                                    content: Text('PDF shared and CSV copied.'),
+                                    content: Text(
+                                      'CSV copied. Review the PDF, then print or share.',
+                                    ),
                                   ),
                                 );
                               },

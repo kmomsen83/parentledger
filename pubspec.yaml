@@ -2,10 +2,10 @@ name: parentledger
 description: Premium Co-Parent Communication Platform
 publish_to: 'none'
 
-version: 1.0.1+26
+version: 1.0.2+27
 
 environment:
-  sdk: ">=3.3.0 <4.0.0"
+  sdk: ">=3.4.0 <4.0.0"
 
 dependencies:
   flutter:
@@ -51,7 +51,7 @@ dependencies:
   go_router: ^14.0.0
   geolocator: ^11.0.0
   google_maps_flutter: ^2.5.0
-  url_launcher: ^6.3.0
+  url_launcher: ^6.3.2
   google_places_flutter: ^2.0.7
   crypto: ^3.0.3
   geocoding: ^2.1.1
@@ -74,10 +74,10 @@ dependencies:
   package_info_plus: ^8.0.0
 
   cupertino_icons: ^1.0.6
-  purchases_flutter: ^8.11.0
-  purchases_ui_flutter: ^8.11.0
-  in_app_purchase: ^3.1.11
+  purchases_flutter: ^10.6.0
+  purchases_ui_flutter: ^10.6.0
   phone_numbers_parser: ^9.0.22
+  flutter_local_notifications: ^22.2.0
 
 dev_dependencies:
   flutter_test:
@@ -103,6 +103,7 @@ flutter:
 
   assets:
     - assets/legal/terms_of_service.md
+    - assets/brand/parentledger_mark.png
     - lib/assets/emblem.svg
     - lib/design/splash_screen_background.png
     - lib/design/premium_entry_screen_background.png

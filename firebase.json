@@ -1,4 +1,4 @@
-{
+﻿{
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
@@ -133,10 +133,17 @@
       { "source": "/invite/**", "destination": "/invite.html" },
       { "source": "/login", "destination": "/login.html" },
       { "source": "/register", "destination": "/register.html" },
+      { "source": "/attorney", "destination": "/index.html" },
+      { "source": "/attorney/**", "destination": "/index.html" },
       { "source": "/landing", "destination": "/landing.html" },
       { "source": "/legal/terms", "destination": "/legal/terms.html" },
       { "source": "/legal/privacy", "destination": "/legal/privacy.html" },
       { "source": "/privacy", "destination": "/privacy.html" },
+      { "source": "/finance/payments/return", "destination": "/finance/payments/return.html" },
+      { "source": "/finance/payments/refresh", "destination": "/finance/payments/refresh.html" },
+      { "source": "/finance/payments/success", "destination": "/finance/payments/success.html" },
+      { "source": "/finance/payments/cancel", "destination": "/finance/payments/cancel.html" },
+
       { "source": "/admin", "destination": "/admin/index.html" },
       { "source": "/admin/**", "destination": "/admin/index.html" },
       {
@@ -166,3 +173,4 @@
     "ui": { "enabled": true }
   }
 }
+

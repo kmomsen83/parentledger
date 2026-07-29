@@ -6,6 +6,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/case_event.dart';
+import '../models/legal_export_models.dart';
+import 'case_court_caption_service.dart';
 import 'case_event_service.dart';
 import 'case_expense_service.dart';
 import 'timeline_actor_resolver.dart' show TimelineActor;
@@ -17,15 +19,15 @@ class LegalCaseReportPdfService {
   static final _dateTimeFmt = DateFormat("MMMM d, yyyy · h:mm a");
   static final _tableDateFmt = DateFormat.yMMMd();
 
-  static const double _marginPt = 18;
-
-  /// Builds a multi-page letter PDF from live Firestore data for [caseId].
+  /// Builds a multi-page letter PDF from live case data for [caseId].
   static Future<Uint8List> buildPdfBytes(String caseId) async {
     await _ensureCaseEventsBackfill(caseId);
 
     final db = FirebaseFirestore.instance;
     final caseSnap = await db.collection('cases').doc(caseId).get();
-    final memberIds = List<String>.from(caseSnap.data()?['memberIds'] ?? []);
+    final caseData = caseSnap.data();
+    final memberIds = List<String>.from(caseData?['memberIds'] ?? []);
+    final caption = CaseCourtCaption.fromMap(caseData);
 
     final actors = await TimelineActor.loadMany(memberIds);
     final partyLine = _formatParties(memberIds, actors);
@@ -55,12 +57,13 @@ class LegalCaseReportPdfService {
     pdf.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.letter,
-        margin: const pw.EdgeInsets.all(_marginPt),
+        margin: const pw.EdgeInsets.all(54),
         maxPages: 5000,
         header: (ctx) => buildHeader(
           caseId: caseId,
           generatedAt: generatedAt,
           partiesLine: partyLine,
+          caption: caption,
         ),
         footer: (ctx) => buildFooter(ctx),
         build: (ctx) => [
@@ -97,6 +100,118 @@ class LegalCaseReportPdfService {
     return Uint8List.fromList(await pdf.save());
   }
 
+  /// PDF that matches the typed [ExportDocument] shown in Legal Export preview.
+  static Future<Uint8List> buildPdfBytesFromExportDocument(
+    ExportDocument document,
+  ) async {
+    final db = FirebaseFirestore.instance;
+    final caseSnap = await db.collection('cases').doc(document.caseId).get();
+    final caseData = caseSnap.data();
+    final memberIds = List<String>.from(caseData?['memberIds'] ?? []);
+    final caption = CaseCourtCaption.fromMap(caseData);
+    final actors = await TimelineActor.loadMany(memberIds);
+    final partyLine = _formatParties(memberIds, actors);
+
+    final pdf = pw.Document();
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.letter,
+        margin: const pw.EdgeInsets.all(54),
+        maxPages: 5000,
+        header: (ctx) => buildHeader(
+          caseId: document.caseId,
+          generatedAt: document.generatedAt,
+          partiesLine: partyLine,
+          caption: caption,
+        ),
+        footer: (ctx) => buildFooter(ctx),
+        build: (ctx) => [
+          _sectionTitle(document.title),
+          pw.SizedBox(height: 8),
+          pw.Text(
+            'Generated: ${_dateTimeFmt.format(document.generatedAt.toLocal())}',
+            style: _metaStyle(),
+          ),
+          pw.SizedBox(height: 14),
+          for (final section in document.sections) ...[
+            _sectionTitle(section.header),
+            pw.SizedBox(height: 6),
+            if (section.entries.isEmpty)
+              pw.Text(
+                'No entries in this section.',
+                style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
+              )
+            else
+              ...section.entries.map((e) {
+                final meta = _sanitizeExportMetadata(e.metadata);
+                return pw.Container(
+                  margin: const pw.EdgeInsets.only(bottom: 10),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        _dateTimeFmt.format(e.timestamp.toLocal()),
+                        style: const pw.TextStyle(
+                          fontSize: 9,
+                          color: PdfColors.grey700,
+                        ),
+                      ),
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        _typeLabel(e.title),
+                        style: pw.TextStyle(
+                          fontSize: 11,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        e.description,
+                        style: const pw.TextStyle(fontSize: 10, lineSpacing: 2),
+                      ),
+                      if (meta != null)
+                        pw.Padding(
+                          padding: const pw.EdgeInsets.only(top: 2),
+                          child: pw.Text(
+                            meta,
+                            style: const pw.TextStyle(
+                              fontSize: 9,
+                              color: PdfColors.grey700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              }),
+            pw.SizedBox(height: 12),
+          ],
+          pw.SizedBox(height: 8),
+          pw.Text(
+            'Generated by ParentLedger. This document is a compiled record of '
+            'logged events for documentation purposes only.',
+            style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
+          ),
+        ],
+      ),
+    );
+    return Uint8List.fromList(await pdf.save());
+  }
+
+  static String? _sanitizeExportMetadata(String? raw) {
+    if (raw == null) return null;
+    final s = raw.trim();
+    if (s.isEmpty) return null;
+    final lower = s.toLowerCase();
+    if (lower.contains('firestore') ||
+        lower.contains('firebase') ||
+        lower.contains('token') ||
+        lower.startsWith('{')) {
+      return null;
+    }
+    return s;
+  }
+
   static Future<void> _ensureCaseEventsBackfill(String caseId) async {
     var list = await CaseEventService.fetchCaseEvents(caseId);
     if (list.isEmpty) {
@@ -125,7 +240,8 @@ class LegalCaseReportPdfService {
     if (start.year == end.year && start.month == end.month && start.day == end.day) {
       return _dateTimeFmt.format(start.toLocal());
     }
-    return '${_dateTimeFmt.format(start.toLocal())} — ${_dateTimeFmt.format(end.toLocal())}';
+    // ASCII hyphen — Helvetica lacks the em dash glyph used by some platforms.
+    return '${_dateTimeFmt.format(start.toLocal())} - ${_dateTimeFmt.format(end.toLocal())}';
   }
 
   /// Repeating page header (court-style masthead).
@@ -133,7 +249,14 @@ class LegalCaseReportPdfService {
     required String caseId,
     required DateTime generatedAt,
     required String partiesLine,
+    CaseCourtCaption? caption,
   }) {
+    // Firestore doc id is intentionally never shown on court-facing PDFs.
+    final _ = caseId;
+    final cap = caption ?? const CaseCourtCaption();
+    final courtNo = cap.courtCaseNumber.trim();
+    final courtCap = cap.courtCaption.trim();
+    final venue = cap.courtVenue.trim();
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -151,7 +274,16 @@ class LegalCaseReportPdfService {
           style: const pw.TextStyle(fontSize: 10),
         ),
         pw.SizedBox(height: 6),
-        pw.Text('Case ID: $caseId', style: _metaStyle()),
+        if (courtNo.isNotEmpty)
+          pw.Text('Court case no.: $courtNo', style: _metaStyle())
+        else
+          pw.Text(
+            'Court case no.: Not set (add in Case OS)',
+            style: _metaStyle(),
+          ),
+        if (courtCap.isNotEmpty)
+          pw.Text('Caption: $courtCap', style: _metaStyle()),
+        if (venue.isNotEmpty) pw.Text('Venue: $venue', style: _metaStyle()),
         pw.Text(
           'Generated: ${_dateTimeFmt.format(generatedAt.toLocal())}',
           style: _metaStyle(),
@@ -266,7 +398,8 @@ class LegalCaseReportPdfService {
   }
 
   static String _typeLabel(String raw) {
-    switch (raw) {
+    final t = raw.trim().toLowerCase();
+    switch (t) {
       case CaseEventTypes.message:
         return 'Message';
       case CaseEventTypes.expenseCreated:
@@ -279,12 +412,72 @@ class LegalCaseReportPdfService {
       case 'exchange':
         return 'Schedule';
       case CaseEventTypes.statusChange:
-      case 'document':
         return 'Status Update';
+      case 'document':
+        return 'Document';
+      case 'invite_sent':
+        return 'Co-parent invitation sent';
+      case 'invite_accepted':
+        return 'Co-parent invitation accepted';
+      case 'invite_declined':
+        return 'Co-parent invitation declined';
+      case 'exchange_missed':
+        return 'Missed exchange';
+      case 'exchange_completed':
+        return 'Exchange completed';
       default:
         if (raw.isEmpty) return 'Event';
-        return raw.substring(0, 1).toUpperCase() + raw.substring(1);
+        return raw
+            .replaceAll('_', ' ')
+            .split(' ')
+            .where((p) => p.isNotEmpty)
+            .map((p) => '${p[0].toUpperCase()}${p.substring(1).toLowerCase()}')
+            .join(' ');
     }
+  }
+
+  static bool _isInternalMetaKey(String key) {
+    final k = key.toLowerCase();
+    return k.contains('token') ||
+        k.contains('uid') ||
+        k.contains('firestore') ||
+        k.contains('storage') ||
+        k.contains('path') ||
+        k == 'kind' ||
+        k == 'inviteid' ||
+        k == 'messageid' ||
+        k == 'documentid' ||
+        k == 'jobid' ||
+        k.contains('secret') ||
+        k.contains('apikey');
+  }
+
+  /// Human-readable detail lines from metadata — never dumps raw maps/tokens.
+  static List<String> _safeMetaLines(Map<String, dynamic> meta) {
+    final out = <String>[];
+    for (final e in meta.entries) {
+      if (_isInternalMetaKey(e.key)) continue;
+      final v = e.value;
+      if (v == null) continue;
+      final s = v.toString().trim();
+      if (s.isEmpty) continue;
+      final lower = s.toLowerCase();
+      if (lower.contains('firestore') ||
+          lower.contains('firebase') ||
+          lower.contains('cases/') ||
+          RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-').hasMatch(lower)) {
+        continue;
+      }
+      final label = e.key
+          .replaceAllMapped(RegExp(r'([A-Z])'), (m) => ' ${m[1]}')
+          .replaceAll('_', ' ')
+          .trim();
+      final pretty =
+          '${label.isEmpty ? e.key : '${label[0].toUpperCase()}${label.substring(1)}'}: $s';
+      out.add(pretty);
+      if (out.length >= 4) break;
+    }
+    return out;
   }
 
   static pw.Widget _timelineEntry(
@@ -362,15 +555,24 @@ class LegalCaseReportPdfService {
       ]);
     } else {
       final desc = e.description.isNotEmpty ? e.description : e.title;
+      final type = e.type.trim().toLowerCase();
       detailChildren.addAll([
         pw.Text('DETAILS:', style: _detailLabelStyle()),
         pw.SizedBox(height: 2),
-        pw.Bullet(text: desc.isNotEmpty ? desc : '(see metadata)'),
-        if (e.metadata.isNotEmpty)
-          pw.Bullet(
-            text: 'Metadata: ${e.metadata.toString()}',
-          ),
+        pw.Bullet(
+          text: desc.isNotEmpty
+              ? desc
+              : (type.startsWith('invite')
+                  ? 'Co-parent invitation activity recorded.'
+                  : 'Event recorded in the case history.'),
+        ),
       ]);
+      // Never print raw maps, tokens, or Firebase identifiers.
+      if (!type.startsWith('invite')) {
+        for (final line in _safeMetaLines(e.metadata)) {
+          detailChildren.add(pw.Bullet(text: line));
+        }
+      }
     }
 
     return pw.Column(
@@ -550,7 +752,7 @@ class LegalCaseReportPdfService {
         main,
         pw.SizedBox(height: 6),
         pw.Text(
-          'Flagged or highlighted messages may be summarized here in a future release.',
+          'Message content appears in the chronological record above when logged.',
           style: pw.TextStyle(
             fontSize: 9,
             fontStyle: pw.FontStyle.italic,

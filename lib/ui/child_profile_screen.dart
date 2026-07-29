@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../design/design.dart';
 import '../models/child_model.dart';
 import '../providers/case_context.dart';
 import '../services/child_service.dart';
@@ -198,13 +198,17 @@ class _ChildProfileScreenState extends State<ChildProfileScreen> {
 
     if (caseId == null) {
       return Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              'Link your workspace to view this profile.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.9)),
+        backgroundColor: PLDesign.background,
+        body: Container(
+          decoration: PLDesign.screenGradient,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Link your workspace to view this profile.',
+                textAlign: TextAlign.center,
+                style: PLDesign.body,
+              ),
             ),
           ),
         ),
@@ -215,198 +219,192 @@ class _ChildProfileScreenState extends State<ChildProfileScreen> {
       stream: ChildService.watchChild(caseId, widget.child.id),
       builder: (context, snapshot) {
         final child = snapshot.data ?? widget.child;
+        final photoUrl = child.sharedFamilyPhotoUrl?.trim() ?? '';
+        final hasPhoto = localImagePath != null || photoUrl.isNotEmpty;
 
         return Scaffold(
-          extendBodyBehindAppBar: true,
-          body: Stack(
-            children: [
-              Positioned.fill(
-                child: Image.asset(
-                  'lib/design/premium_entry_screen_background.png',
-                  fit: BoxFit.cover,
-                ),
-              ),
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withValues(alpha: 0.35),
-                        Colors.black.withValues(alpha: 0.75),
+          backgroundColor: PLDesign.background,
+          body: Container(
+            decoration: PLDesign.screenGradient,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            color: Colors.white70,
+                          ),
+                        ),
+                        const Expanded(
+                          child: Text(
+                            'Child Profile',
+                            style: PLDesign.pageTitle,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Edit',
+                          icon: const Icon(Icons.edit_outlined,
+                              color: Colors.white70),
+                          onPressed: () async {
+                            await Navigator.push<void>(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    AddEditChildScreen(initialChild: child),
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
-                ),
-              ),
-              SafeArea(
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Row(
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.arrow_back_ios_new),
-                              onPressed: () => Navigator.pop(context),
-                            ),
-                            const Spacer(),
-                            const Text(
-                              'Child Profile',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              icon: const Icon(Icons.edit),
-                              onPressed: () async {
-                                await Navigator.push<void>(
-                                  context,
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        AddEditChildScreen(initialChild: child),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      GestureDetector(
-                        onTap: pickPhoto,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Container(
-                              width: 130,
-                              height: 130,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: const LinearGradient(
-                                  colors: [
-                                    Color(0xff76c3ff),
-                                    Color(0xff3d7cff),
-                                  ],
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.blue.withValues(alpha: 0.4),
-                                    blurRadius: 40,
-                                  ),
-                                ],
-                              ),
-                              child: ClipOval(
-                                child: localImagePath != null
-                                    ? Image.file(
-                                        File(localImagePath!),
-                                        fit: BoxFit.cover,
-                                      )
-                                    : child.sharedFamilyPhotoUrl != null &&
-                                            child.sharedFamilyPhotoUrl!.isNotEmpty
-                                        ? Image.network(
-                                            child.sharedFamilyPhotoUrl!,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Center(
-                                            child: Text(
-                                              child.name.isNotEmpty
-                                                  ? child.name
-                                                      .substring(0, 1)
-                                                      .toUpperCase()
-                                                  : '?',
-                                              style: const TextStyle(
-                                                fontSize: 50,
-                                                fontWeight: FontWeight.w900,
-                                              ),
-                                            ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(22, 8, 22, 32),
+                      child: Column(
+                        children: [
+                          GestureDetector(
+                            onTap: pickPhoto,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                CircleAvatar(
+                                  radius: 56,
+                                  backgroundColor: PLDesign.surface,
+                                  backgroundImage: localImagePath != null
+                                      ? FileImage(File(localImagePath!))
+                                      : (hasPhoto
+                                          ? NetworkImage(photoUrl)
+                                              as ImageProvider
+                                          : null),
+                                  child: !hasPhoto
+                                      ? Text(
+                                          child.name.isNotEmpty
+                                              ? child.name
+                                                  .substring(0, 1)
+                                                  .toUpperCase()
+                                              : '?',
+                                          style: PLDesign.pageTitle.copyWith(
+                                            fontSize: 36,
                                           ),
-                              ),
-                            ),
-                            Positioned(
-                              bottom: 0,
-                              right: 0,
-                              child: Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.black87,
-                                  border: Border.all(color: Colors.white24),
+                                        )
+                                      : null,
                                 ),
-                                child: const Icon(
-                                  Icons.edit,
-                                  size: 18,
-                                ),
-                              ),
-                            ),
-                            if (uploading)
-                              Positioned.fill(
-                                child: ClipOval(
-                                  child: BackdropFilter(
-                                    filter: ImageFilter.blur(
-                                      sigmaX: 6,
-                                      sigmaY: 6,
+                                Positioned(
+                                  bottom: 2,
+                                  right: 2,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: PLDesign.card,
+                                      border: Border.all(
+                                        color: PLDesign.border,
+                                      ),
                                     ),
-                                    child: Container(
-                                      color: Colors.black38,
-                                      child: const Center(
-                                        child: CircularProgressIndicator(),
+                                    child: const Icon(
+                                      Icons.camera_alt_outlined,
+                                      size: 16,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                                ),
+                                if (uploading)
+                                  Positioned.fill(
+                                    child: CircleAvatar(
+                                      backgroundColor:
+                                          Colors.black.withValues(alpha: 0.45),
+                                      child: const SizedBox(
+                                        width: 28,
+                                        height: 28,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: PLDesign.primary,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        child.name,
-                        style: const TextStyle(
-                          fontSize: 34,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      if (child.dob != null)
-                        Text(
-                          'Age ${_ageFromDob(child.dob)}',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 15,
+                              ],
+                            ),
                           ),
-                        ),
-                      const SizedBox(height: 26),
-                      _InfoCard(
-                        title: 'School',
-                        value: _fieldOrLabel(child.school,
-                            emptyLabel: 'Not added'),
+                          const SizedBox(height: 16),
+                          Text(
+                            child.name,
+                            style: PLDesign.pageTitle.copyWith(fontSize: 26),
+                            textAlign: TextAlign.center,
+                          ),
+                          if (child.dob != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Age ${_ageFromDob(child.dob)}'
+                              '${child.gender.trim().isNotEmpty ? ' · ${child.gender}' : ''}',
+                              style: PLDesign.caption,
+                            ),
+                          ],
+                          const SizedBox(height: 22),
+                          _InfoCard(
+                            title: 'School',
+                            value: _fieldOrLabel(child.school,
+                                emptyLabel: 'Not added'),
+                          ),
+                          _InfoCard(
+                            title: 'Grade',
+                            value: _fieldOrLabel(child.grade,
+                                emptyLabel: 'Not added'),
+                          ),
+                          _InfoCard(
+                            title: 'Activities',
+                            value: _fieldOrLabel(child.activities,
+                                emptyLabel: 'Not added'),
+                          ),
+                          _InfoCard(
+                            title: 'Medical Notes',
+                            value: _fieldOrLabel(child.medicalNotes,
+                                emptyLabel: 'None'),
+                          ),
+                          _InfoCard(
+                            title: 'Allergies',
+                            value: _fieldOrLabel(child.allergies,
+                                emptyLabel: 'None listed'),
+                          ),
+                          _InfoCard(
+                            title: 'Medications',
+                            value: _fieldOrLabel(child.medications,
+                                emptyLabel: 'None listed'),
+                          ),
+                          _InfoCard(
+                            title: 'Pediatrician',
+                            value: _fieldOrLabel(child.pediatrician,
+                                emptyLabel: 'Not added'),
+                          ),
+                          _InfoCard(
+                            title: 'Insurance',
+                            value: _fieldOrLabel(child.insuranceInfo,
+                                emptyLabel: 'Not added'),
+                          ),
+                          _InfoCard(
+                            title: 'Emergency contacts',
+                            value: _fieldOrLabel(child.emergencyContacts,
+                                emptyLabel: 'Not added'),
+                          ),
+                          _InfoCard(
+                            title: 'School contact',
+                            value: _fieldOrLabel(child.schoolContact,
+                                emptyLabel: 'Not added'),
+                          ),
+                        ],
                       ),
-                      _InfoCard(
-                        title: 'Grade',
-                        value: _fieldOrLabel(child.grade,
-                            emptyLabel: 'Not added'),
-                      ),
-                      _InfoCard(
-                        title: 'Activities',
-                        value: _fieldOrLabel(child.activities,
-                            emptyLabel: 'Not added'),
-                      ),
-                      _InfoCard(
-                        title: 'Medical Notes',
-                        value: _fieldOrLabel(child.medicalNotes,
-                            emptyLabel: 'None'),
-                      ),
-                      const SizedBox(height: 120),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -425,41 +423,27 @@ class _InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.14),
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: PLDesign.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: PLDesign.border),
+      ),
+      child: Row(
+        children: [
+          Text(title, style: PLDesign.caption),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: PLDesign.body.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
-          child: Row(
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  color: Colors.white70,
-                ),
-              ),
-              const Spacer(),
-              Flexible(
-                child: Text(
-                  value,
-                  textAlign: TextAlign.end,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }

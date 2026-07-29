@@ -6,6 +6,14 @@ class CounselUploadLimitException implements Exception {
   const CounselUploadLimitException();
 }
 
+/// Thrown when counsel tries to upload to a matter they are not linked to.
+class CounselCaseAccessException implements Exception {
+  const CounselCaseAccessException();
+
+  @override
+  String toString() => 'Not linked to this client matter.';
+}
+
 class CounselAccessPolicy {
   CounselAccessPolicy._();
 

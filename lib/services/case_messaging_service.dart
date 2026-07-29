@@ -14,6 +14,7 @@ import 'case_thread_catalog.dart';
 import 'crashlytics_service.dart';
 import 'custody_risk_insights_service.dart';
 import 'messaging_flow_telemetry.dart';
+import 'message_attachment_upload.dart';
 import 'notification_service.dart';
 import 'message_text_formatter.dart';
 import '../models/user_role.dart';
@@ -35,8 +36,8 @@ class CaseMessagingService {
   ) =>
       _db.collection('cases').doc(caseId).collection('conversations').doc(conversationId);
 
-  /// Ensures standard threads ([CaseThreadCatalog.orderedThreadIds]) exist, syncs
-  /// [memberIds], and never overwrites an existing [lastMessagePreview].
+  /// Ensures the primary message thread exists, syncs [memberIds], and never
+  /// overwrites an existing [lastMessagePreview]. Topic threads are not created.
   static Future<void> ensureCaseThreads(String caseId) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Not signed in');
@@ -86,7 +87,7 @@ class CaseMessagingService {
     }
   }
 
-  /// Backward-compatible alias — seeds all standard threads.
+  /// Backward-compatible alias — seeds the primary thread.
   static Future<void> ensureDefaultConversation(String caseId) =>
       ensureCaseThreads(caseId);
 
@@ -125,12 +126,16 @@ class CaseMessagingService {
   /// Real-time feed, newest first (UI typically uses reverse list).
   /// IMPORTANT: Do not listen manually and use the same stream in a [StreamBuilder]. One
   /// [StreamBuilder] (or separate [watchMessages] calls = separate native subscriptions) per design.
+  ///
+  /// Limited to recent messages so long threads stay snappy (exports use full queries).
   static Stream<QuerySnapshot<Map<String, dynamic>>> watchMessages(
     String caseId,
-    String conversationId,
-  ) =>
+    String conversationId, {
+    int limit = 100,
+  }) =>
       messagesRef(caseId, conversationId)
           .orderBy('createdAt', descending: true)
+          .limit(limit)
           .snapshots();
 
   static String? _legalFlagFromTone(Map<String, dynamic> tone) {
@@ -175,12 +180,18 @@ class CaseMessagingService {
   }
 
   /// Throws [FirebaseException], [StateError], or [Exception] with a user-facing message.
+  ///
+  /// Critical path: auth + message write + conversation envelope only.
+  /// Tone classify, ledger, inbox notify, and unread badges run in the background
+  /// so the composer feels instant (like SMS).
   static Future<void> sendTextMessage({
     required String caseId,
     required String conversationId,
     required String text,
     List<Map<String, dynamic>>? attachments,
+    List<MessageAttachmentDraft>? attachmentDrafts,
     Map<String, dynamic>? toneClassification,
+    List<String>? knownMemberIds,
   }) async {
     final trimmedCaseId = caseId.trim();
     final trimmedConvId = conversationId.trim();
@@ -198,7 +209,11 @@ class CaseMessagingService {
     }
 
     final formatted = MessageTextFormatter.formatProfessionalMessage(text);
-    if (formatted.isEmpty) throw StateError('Message is empty');
+    final hasDrafts = attachmentDrafts != null && attachmentDrafts.isNotEmpty;
+    final hasAttachments = attachments != null && attachments.isNotEmpty;
+    if (formatted.isEmpty && !hasDrafts && !hasAttachments) {
+      throw StateError('Message is empty');
+    }
 
     MessagingFlowTelemetry.event(
       'send_message_started',
@@ -209,71 +224,74 @@ class CaseMessagingService {
       },
     );
 
-    Map<String, dynamic> caseData;
-    try {
-      final caseSnap = await _db.collection('cases').doc(trimmedCaseId).get();
-      if (!caseSnap.exists) {
-        throw StateError('Workspace not found.');
-      }
-      caseData = caseSnap.data() ?? {};
-    } on FirebaseException catch (e, st) {
-      await MessagingFlowTelemetry.sendFailure(
-        error: e,
-        stack: st,
-        uid: user.uid,
-        caseId: trimmedCaseId,
-        conversationId: trimmedConvId,
-        phase: 'load_case',
-      );
-      throw Exception(_userFacingSendError(e));
-    }
-
-    final members = List<String>.from(caseData['memberIds'] ?? <dynamic>[]);
-    final parents = List<String>.from(caseData['parents'] ?? <dynamic>[]);
-    final participants = List<String>.from(caseData['participants'] ?? <dynamic>[]);
-    final roster = participants.isNotEmpty
-        ? participants
-        : (members.isNotEmpty ? members : parents);
-    if (roster.isNotEmpty && !roster.contains(user.uid)) {
-      if (kDebugMode) {
-        developer.log(
-          'sendTextMessage: uid not in case roster memberIds=$members participants=$participants',
-          name: 'MessagingFlow',
+    List<String> members;
+    if (knownMemberIds != null && knownMemberIds.isNotEmpty) {
+      members = List<String>.from(knownMemberIds);
+    } else {
+      try {
+        final caseSnap = await _db.collection('cases').doc(trimmedCaseId).get();
+        if (!caseSnap.exists) {
+          throw StateError('Workspace not found.');
+        }
+        final caseData = caseSnap.data() ?? {};
+        members = List<String>.from(caseData['memberIds'] ?? <dynamic>[]);
+        if (members.isEmpty) {
+          final parents = List<String>.from(caseData['parents'] ?? <dynamic>[]);
+          final participants =
+              List<String>.from(caseData['participants'] ?? <dynamic>[]);
+          members = participants.isNotEmpty ? participants : parents;
+        }
+      } on FirebaseException catch (e, st) {
+        await MessagingFlowTelemetry.sendFailure(
+          error: e,
+          stack: st,
+          uid: user.uid,
+          caseId: trimmedCaseId,
+          conversationId: trimmedConvId,
+          phase: 'load_case',
         );
+        throw Exception(_userFacingSendError(e));
       }
     }
 
-    Map<String, dynamic> tone;
-    try {
-      tone = toneClassification ??
-          await AiService.classifyCoParentMessage(formatted);
-    } catch (e, st) {
-      await MessagingFlowTelemetry.sendFailure(
-        error: e,
-        stack: st,
-        uid: user.uid,
-        caseId: trimmedCaseId,
-        conversationId: trimmedConvId,
-        phase: 'tone_classify',
-      );
-      tone = const <String, dynamic>{};
-    }
+    // Apply pre-computed tone only when already available (e.g. send-despite-warning).
+    // Never await Gemini on the send critical path.
+    final legalFlag = toneClassification == null
+        ? null
+        : _legalFlagFromTone(toneClassification);
 
-    final legalFlag = _legalFlagFromTone(tone);
     final msgRef = messagesRef(trimmedCaseId, trimmedConvId).doc();
     final path = _messageDocPath(trimmedCaseId, trimmedConvId, msgRef.id);
 
-    final preview = formatted.length > 140
-        ? '${formatted.substring(0, 140)}…'
-        : formatted;
+    var resolvedAttachments =
+        List<Map<String, dynamic>>.from(attachments ?? const []);
+    final draftsToUpload = attachmentDrafts;
+    if (draftsToUpload != null && draftsToUpload.isNotEmpty) {
+      final uploaded = await MessageAttachmentUpload.uploadAll(
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        messageId: msgRef.id,
+        drafts: draftsToUpload,
+      );
+      resolvedAttachments = [...resolvedAttachments, ...uploaded];
+    }
+
+    final previewBase = formatted.isNotEmpty
+        ? formatted
+        : (resolvedAttachments.isNotEmpty
+            ? 'Attachment: ${resolvedAttachments.first['fileName'] ?? 'file'}'
+            : '');
+    final preview = previewBase.length > 140
+        ? '${previewBase.substring(0, 140)}…'
+        : previewBase;
 
     final payload = <String, dynamic>{
       'text': formatted,
       'senderId': user.uid,
       'createdAt': FieldValue.serverTimestamp(),
       'isRead': false,
-      'type': 'text',
-      'attachments': attachments ?? <Map<String, dynamic>>[],
+      'type': resolvedAttachments.isEmpty ? 'text' : 'attachment',
+      'attachments': resolvedAttachments,
       'immutable': true,
       'tags': <String>[],
       'important': false,
@@ -281,8 +299,23 @@ class CaseMessagingService {
       if (legalFlag != null) 'legalFlag': legalFlag,
     };
 
+    final envelope = <String, dynamic>{
+      'caseId': trimmedCaseId,
+      'title': CaseThreadCatalog.defaultTitleForId(trimmedConvId),
+      'memberIds': members.isNotEmpty ? members : <String>[user.uid],
+      'lastMessagePreview': preview,
+      'lastSenderId': user.uid,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+
     try {
-      await msgRef.set(payload);
+      await Future.wait<void>([
+        msgRef.set(payload),
+        conversationRef(trimmedCaseId, trimmedConvId).set(
+              envelope,
+              SetOptions(merge: true),
+            ),
+      ]);
     } on FirebaseException catch (e, st) {
       await MessagingFlowTelemetry.sendFailure(
         error: e,
@@ -312,16 +345,131 @@ class CaseMessagingService {
       },
     );
 
+    // Delivered — UI may unlock. Side effects must not block the composer.
+    unawaited(
+      _postSendSideEffects(
+        caseId: trimmedCaseId,
+        conversationId: trimmedConvId,
+        messageId: msgRef.id,
+        messagePath: path,
+        senderId: user.uid,
+        formatted: formatted,
+        preview: preview,
+        members: members,
+        msgRef: msgRef,
+        toneClassification: toneClassification,
+        legalFlagAlreadySet: legalFlag,
+      ),
+    );
+
+    MessagingFlowTelemetry.event(
+      'send_message_success',
+      context: {
+        'uid': user.uid,
+        'workspace_id': trimmedCaseId,
+        'conversation_id': trimmedConvId,
+      },
+    );
+  }
+
+  static Future<void> _postSendSideEffects({
+    required String caseId,
+    required String conversationId,
+    required String messageId,
+    required String messagePath,
+    required String senderId,
+    required String formatted,
+    required String preview,
+    required List<String> members,
+    required DocumentReference<Map<String, dynamic>> msgRef,
+    Map<String, dynamic>? toneClassification,
+    String? legalFlagAlreadySet,
+  }) async {
+    // Tone runs in parallel with notify/unread (never blocks send).
+    final toneFuture = () async {
+      if (toneClassification != null) return toneClassification;
+      try {
+        return await AiService.classifyCoParentMessage(formatted);
+      } catch (e, st) {
+        await MessagingFlowTelemetry.sendFailure(
+          error: e,
+          stack: st,
+          uid: senderId,
+          caseId: caseId,
+          conversationId: conversationId,
+          phase: 'tone_classify',
+        );
+        return const <String, dynamic>{};
+      }
+    }();
+
+    try {
+      await Future.wait<void>([
+        NotificationService.notifyMessageSent(
+          caseId: caseId,
+          senderId: senderId,
+          conversationId: conversationId,
+          messageId: messageId,
+          preview: preview,
+          knownMemberIds: members,
+        ).catchError((Object e, StackTrace st) async {
+          await CrashlyticsService.recordError(e, st, reason: 'notifyMessageSent');
+        }),
+        CaseParticipantService.ensureParticipant(
+          caseId: caseId,
+          userId: senderId,
+        ).then(
+          (_) => CaseParticipantService.incrementUnreadForOthers(
+            caseId: caseId,
+            senderId: senderId,
+            conversationId: conversationId,
+            knownMemberIds: members,
+          ),
+        ).catchError((Object e, StackTrace st) async {
+          await MessagingFlowTelemetry.sendFailure(
+            error: e,
+            stack: st,
+            uid: senderId,
+            caseId: caseId,
+            conversationId: conversationId,
+            phase: 'participant_unread',
+          );
+        }),
+      ]);
+    } catch (_) {
+      // Individual catchError handlers already recorded failures.
+    }
+
+    String? legalFlag = legalFlagAlreadySet;
+    if (legalFlag == null) {
+      final tone = await toneFuture;
+      legalFlag = _legalFlagFromTone(tone);
+      if (legalFlag != null) {
+        try {
+          await msgRef.update(<String, dynamic>{'legalFlag': legalFlag});
+        } catch (e, st) {
+          await CrashlyticsService.recordError(
+            e,
+            st,
+            reason: 'patchLegalFlag',
+          );
+        }
+      }
+    } else {
+      // Still resolve toneFuture so in-flight classify isn't orphaned if provided.
+      unawaited(toneFuture);
+    }
+
     try {
       await EventLoggerService.logEventForActor(
-        caseId: trimmedCaseId,
+        caseId: caseId,
         type: CaseEventTypes.message,
         title: legalFlag != null ? 'Message sent (flagged)' : 'Message sent',
         description: formatted,
-        actorId: user.uid,
+        actorId: senderId,
         metadata: <String, dynamic>{
-          'messageId': msgRef.id,
-          'conversationId': trimmedConvId,
+          'messageId': messageId,
+          'conversationId': conversationId,
           'preview': formatted.length > 50
               ? formatted.substring(0, 50)
               : formatted,
@@ -330,67 +478,21 @@ class CaseMessagingService {
         },
       );
     } catch (e, st) {
-      // Message is the user-visible record; ledger is audit — never roll back the bubble.
       await MessagingFlowTelemetry.sendFailure(
         error: e,
         stack: st,
-        uid: user.uid,
-        caseId: trimmedCaseId,
-        conversationId: trimmedConvId,
-        firestorePath: path,
+        uid: senderId,
+        caseId: caseId,
+        conversationId: conversationId,
+        firestorePath: messagePath,
         phase: 'ledger_log',
       );
-      if (kDebugMode) {
-        developer.log(
-          'ledger log failed after message write path=$path — message kept',
-          name: 'MessagingFlow',
-          error: e,
-          stackTrace: st,
-        );
-      }
-    }
-
-    try {
-      await conversationRef(trimmedCaseId, trimmedConvId).set(
-        <String, dynamic>{
-          'caseId': trimmedCaseId,
-          'title': CaseThreadCatalog.defaultTitleForId(trimmedConvId),
-          'memberIds': members.isNotEmpty ? members : <String>[user.uid],
-        'lastMessagePreview': preview,
-          'lastSenderId': user.uid,
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
-    } on FirebaseException catch (e, st) {
-      await MessagingFlowTelemetry.sendFailure(
-        error: e,
-        stack: st,
-        uid: user.uid,
-        caseId: trimmedCaseId,
-        conversationId: trimmedConvId,
-        firestorePath: path,
-        phase: 'conversation_envelope',
-      );
-      throw Exception(_userFacingSendError(e));
-    }
-
-    try {
-      await NotificationService.notifyMessageSent(
-        caseId: trimmedCaseId,
-        senderId: user.uid,
-        conversationId: trimmedConvId,
-        messageId: msgRef.id,
-        preview: preview,
-      );
-    } catch (e, st) {
-      await CrashlyticsService.recordError(e, st, reason: 'notifyMessageSent');
     }
 
     if (legalFlag != null) {
       try {
         await NotificationService.notifyCounselFlaggedMessage(
-          caseId: trimmedCaseId,
+          caseId: caseId,
           legalFlag: legalFlag,
           preview: preview,
         );
@@ -403,37 +505,7 @@ class CaseMessagingService {
       }
     }
 
-    try {
-      await CaseParticipantService.ensureParticipant(
-        caseId: trimmedCaseId,
-        userId: user.uid,
-      );
-      await CaseParticipantService.incrementUnreadForOthers(
-        caseId: trimmedCaseId,
-        senderId: user.uid,
-        conversationId: trimmedConvId,
-      );
-    } catch (e, st) {
-      await MessagingFlowTelemetry.sendFailure(
-        error: e,
-        stack: st,
-        uid: user.uid,
-        caseId: trimmedCaseId,
-        conversationId: trimmedConvId,
-        phase: 'participant_unread',
-      );
-    }
-
-    MessagingFlowTelemetry.event(
-      'send_message_success',
-      context: {
-        'uid': user.uid,
-        'workspace_id': trimmedCaseId,
-        'conversation_id': trimmedConvId,
-      },
-    );
-
-    unawaited(CustodyRiskInsightsService.refresh(trimmedCaseId));
+    unawaited(CustodyRiskInsightsService.refresh(caseId));
   }
 
   /// Recipient marks inbound messages as read (isRead = recipient has opened thread).

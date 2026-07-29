@@ -12,6 +12,7 @@ import { setGlobalOptions } from "firebase-functions/v2/options";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
+import { geminiApiKey } from "./ai/gemini_secret";
 import { requireAuthUid } from "./callable_auth";
 import { performFullAccountDeletion } from "./account_deletion";
 import {
@@ -20,6 +21,8 @@ import {
   logCaseEvent,
   verifyCaseEventChain,
 } from "./case_event_ledger";
+import { COUNSEL_FLAGS as COUNSEL_ENTITLEMENT_FLAGS } from "./attorney_accounts";
+import { provisionOrganizationForCaller } from "./legaltech/exhibits/org_membership";
 
 export { logCaseEvent, verifyCaseEventChain };
 
@@ -31,6 +34,13 @@ export {
   generateCourtSummary,
 } from "./gemini_ai";
 export { smartAssistant } from "./smart_assistant";
+export {
+  rynoSearchCaseMessages,
+  counselSearchCaseEvidence,
+  rynoGetCaseBrief,
+  rynoPrepareCourtPacket,
+  rynoPrepareHearingPrep,
+} from "./ryno_agent_bridge";
 export { revenueCatWebhook } from "./revenuecat_webhook";
 export {
   applyCounselSubscriptionDefaults,
@@ -46,6 +56,10 @@ export {
   adminGrantFreeMonth,
   adminGrantAttorneyPro,
   adminRevokePremium,
+  adminRevokeCounsel,
+  adminResetFreeTrial,
+  adminGetFeatureFlags,
+  adminSetFeatureFlags,
   adminRecordRefund,
   adminSetAccountDisabled,
   adminSetAdminClaim,
@@ -56,6 +70,20 @@ export {
   adminConnectCoParents,
   adminDisconnectCoParents,
   adminListAuditLog,
+  adminListAttorneys,
+  adminListPendingAttorneyVerifications,
+  adminLinkAttorneyToCase,
+  adminUnlinkAttorneyFromCase,
+  adminGetPushStatus,
+  adminSendTestPush,
+  adminGetCase,
+  adminSoftDeleteCase,
+  adminGetPaymentAccount,
+  adminListSupportEmails,
+  adminRevokeCoparentInvite,
+  adminCancelAttorneyClientInvitation,
+  adminClearFcmTokens,
+  adminListBillingIssues,
 } from "./admin_callables";
 export {
   adminInviteAdmin,
@@ -66,9 +94,232 @@ export {
 } from "./admin_invites";
 export { adminSendSms } from "./admin_messaging";
 export { registerAttorneyAccount } from "./attorney_accounts";
-import { COUNSEL_FLAGS as COUNSEL_ENTITLEMENT_FLAGS } from "./attorney_accounts";
+export {
+  provisionAttorneyOrganization,
+  upsertAttorneyOrganizationMember,
+  updateAttorneyOrganizationProfile,
+  getAttorneyOrganizationStatistics,
+  listAttorneyOrganizationActivity,
+} from "./attorney_organization";
+export {
+  createAttorneyClientInvitation,
+  respondAttorneyClientInvitation,
+  cancelAttorneyClientInvitation,
+} from "./attorney_client_invitations";
+export {
+  createAttorneyMessageDraft,
+  updateAttorneyMessageDraft,
+  sendAttorneyClientMessage,
+  deleteAttorneyMessageDraft,
+  archiveAttorneyClientMessage,
+  recordAttorneyClientMessageView,
+  markAttorneyClientMessageRead,
+  logAttorneyMessageAttachmentDownload,
+  assistAttorneyClientMessage,
+} from "./attorney_messaging/attorney_message_callables";
+export {
+  createAttorneyTeamInvitation,
+  respondAttorneyTeamInvitation,
+  cancelAttorneyTeamInvitation,
+  removeAttorneyTeamMember,
+} from "./attorney_team_invitations";
+export {
+  submitAttorneyVerification,
+  reviewAttorneyVerification,
+} from "./attorney_verification";
+export {
+  adminGetAiOpsStats,
+  adminUpsertAiPricing,
+  adminSeedAiPricing,
+  adminListAiPricing,
+  adminStartAiDiagnosticSession,
+  submitAiFeedback,
+  cleanupAiObservability,
+} from "./ai/ai_admin_callables";
+export {
+  createFinanceExpense,
+  attachFinanceExpenseDocument,
+  submitFinanceExpense,
+  reviseFinanceExpense,
+} from "./finance/finance_expense_callables";
+export {
+  verifyCaseEvidenceIntegrity,
+  createEvidenceIntegritySnapshot,
+  createIntegrityCheckpoint,
+  verifyIntegrityCheckpoint,
+  generateEvidenceManifest,
+} from "./legaltech/integrity/integrity_callables";
+export {
+  createExhibitSet,
+  updateExhibitSet,
+  deleteExhibitSet,
+  addExhibitItem,
+  removeExhibitItem,
+  reorderExhibitItems,
+  upsertExhibitRedaction,
+  deleteExhibitRedaction,
+  attachRedactionToExhibitItem,
+  generateExhibitManifest,
+} from "./legaltech/exhibits/exhibit_callables";
+// Phase 3.1 — team-shared attorney exhibit workspaces (flags OFF by default).
+// Firm org bootstrap callables are exported from ./attorney_organization above.
+export {
+  createTeamExhibitSet,
+  listTeamExhibitSets,
+  getTeamExhibitSet,
+  updateTeamExhibitSet,
+  deleteOrArchiveTeamExhibitSet,
+  restoreTeamExhibitSet,
+  addTeamExhibitItem,
+  removeTeamExhibitItem,
+  reorderTeamExhibitItems,
+  addTeamExhibitRedaction,
+  removeTeamExhibitRedaction,
+  addTeamExhibitNote,
+  addTeamExhibitCollaborator,
+  removeTeamExhibitCollaborator,
+  updateTeamExhibitCollaboratorPermissions,
+  assignTeamExhibitLeadAttorney,
+  transferTeamExhibitOwnership,
+  lockTeamExhibitSet,
+  unlockTeamExhibitSet,
+  overrideTeamExhibitLock,
+  createTeamExhibitVersion,
+  listTeamExhibitVersions,
+  restoreTeamExhibitVersion,
+  listTeamExhibitActivity,
+  clonePrivateExhibitToTeam,
+  convertPrivateExhibitToTeam,
+  sharePrivateExhibitWithTeam,
+  generateTeamExhibitManifest,
+  generateTeamExhibitExport,
+} from "./legaltech/exhibits/team_exhibit_callables";
+// Phase 4 — attorney analytics + decision logs (flags OFF by default).
+export {
+  getAttorneyCaseAnalytics,
+  getAttorneyTimelineAnalytics,
+  getAttorneyEvidenceGraph,
+  getAttorneyCaseReadiness,
+  detectAttorneyEvidenceConflicts,
+  detectAttorneyMissingEvidence,
+  generateAttorneyAiExhibitOrganization,
+  generateAttorneyAiChronology,
+  generateAttorneyAnalyticsReport,
+  getAttorneyCollaborationAnalytics,
+} from "./legaltech/analytics/analytics_callables";
+export {
+  listAttorneyDecisionLogs,
+  createAttorneyDecisionLog,
+  updateAttorneyDecisionLog,
+  listAttorneyStrategyNotes,
+  upsertAttorneyStrategyNote,
+} from "./legaltech/decision_logs/decision_log_callables";
+// Phase 5 — attorney financial review + interest scenarios (flags OFF by default).
+export {
+  configureAttorneyInterestScenario,
+  listAttorneyInterestScenarios,
+  generateAttorneyFinancialReview,
+  getAttorneyFinancialReview,
+  listAttorneyFinancialReviews,
+  exportAttorneyFinancialReviewReport,
+  exportAttorneyFinancialAffidavitWorksheet,
+} from "./legaltech/financial_review/financial_review_callables";
+// Phase 6 — attorney deposition preparation (flags OFF by default).
+export {
+  createAttorneyDepositionProject,
+  listAttorneyDepositionProjects,
+  getAttorneyDepositionProject,
+  updateAttorneyDepositionProject,
+  analyzeAttorneyDepositionRecords,
+  saveAttorneyDepositionQuestion,
+  createAttorneyDepositionWorksheetVersion,
+} from "./legaltech/deposition/deposition_callables";
+// Phase 7 — legal practice management integrations (flags OFF by default).
+export {
+  listLegalIntegrationProviders,
+  listLegalPlatformConnections,
+  beginLegalPlatformOAuth,
+  revokeLegalPlatformConnection,
+  upsertLegalMatterMapping,
+  listLegalMatterMappings,
+  enqueueLegalDocumentSync,
+  listLegalSyncJobs,
+} from "./legaltech/integrations/integration_callables";
+// Phase 8 — jurisdictional rules + parenting activity timeline (flags OFF by default).
+export {
+  listLegalContentCandidatesCallable,
+  upsertLegalContentRuleCallable,
+  evaluateJurisdictionalApplicability,
+  confirmJurisdictionalRuleSelection,
+  computeJurisdictionalDeadline,
+  getMatterJurisdictionalContext,
+  getRecordedParentingActivityTimeline,
+  confirmParentingActivityEvidenceCallable,
+} from "./legaltech/jurisdictional/jurisdictional_callables";
+// Phase 9 — custodian certification workflow (flags OFF by default).
+export {
+  generateCustodianPackageDraft,
+  submitCustodianPackageForReview,
+  resubmitCustodianPackage,
+  requestCustodianPackageCorrections,
+  approveCustodianPackageForSignature,
+  rejectCustodianPackage,
+  initiateCustodianPackageSignature,
+  releaseCustodianPackage,
+  revokeCustodianPackage,
+  listCustodianPackages,
+  getCustodianPackage,
+  listCustodianCertificationTemplates,
+  upsertCustodianCertificationTemplate,
+  setCustodianCertificationTemplateStatus,
+} from "./legaltech/custodian/custodian_callables";
+// Phase 10 — critical safety alerts queue (flags OFF by default).
+export {
+  listCriticalSafetyAlerts,
+  getCriticalSafetyAlert,
+  setCriticalSafetyAlertDisposition,
+  evaluateCaseSafetySignals,
+  getSafetyAlertPolicy,
+  updateSafetyAlertPolicy,
+} from "./legaltech/safety/safety_callables";
+export {
+  markFinanceExpenseViewed,
+  reviewFinanceExpense,
+} from "./finance/review_finance_expense";
+export {
+  startPaymentAccountOnboarding,
+  acceptPaymentTerms,
+  createReimbursementCheckout,
+} from "./finance/payments/payment_callables";
+export {
+  listEligibleBatchExpenses,
+  createBatchPaymentDraft,
+  getBatchPaymentDraft,
+  updateBatchPaymentDraftLines,
+  confirmBatchPaymentCheckout,
+  cancelBatchPayment,
+  generateBatchPaymentExport,
+  listBatchPayments,
+} from "./finance/payments/batch_payment_callables";
+export { rynoBatchPaymentAssistant } from "./finance/payments/batch_ryno_tools";
+export { adjustBatchPayment } from "./finance/payments/batch_adjustment_callables";
+export { stripeFinanceWebhook } from "./finance/payments/stripe_webhook";
+export {
+  openExpenseDispute,
+  addDisputeResponse,
+  summarizeDisputeNeutral,
+  rewriteMessageNeutral,
+  createFinancialReportExport,
+  createRecurringExpenseSchedule,
+  analyzeReceiptWithMgeAi,
+} from "./finance/phase3_callables";
 
-setGlobalOptions({ region: "us-central1", maxInstances: 10 });
+// Region / instance defaults. Gemini secret is also bound explicitly on AI callables.
+setGlobalOptions({
+  region: "us-central1",
+  maxInstances: 10,
+  secrets: [geminiApiKey],
+});
 
 const MEMBER_IDS = "memberIds";
 /** Must stay aligned with `lib/util/subscription_limits.dart` (freeMaxExpenses). */
@@ -860,7 +1111,24 @@ export const completeAttorneyOnboarding = onCall(async (request) => {
     },
     { merge: true }
   );
-  return { ok: true };
+
+  // Ensure a firm workspace exists after profile completion. Idempotent when
+  // organizationId is already bound. Uses firmName, else a default label.
+  let organizationId = String(ud?.["organizationId"] ?? "").trim() || null;
+  try {
+    const org = await provisionOrganizationForCaller({
+      request,
+      displayName: firmName || "My firm",
+    });
+    organizationId = String(org["organizationId"] ?? "").trim() || organizationId;
+  } catch (err) {
+    console.error("completeAttorneyOnboarding org provision failed", {
+      uid,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  return { ok: true, organizationId };
 });
 
 /** Minimal user document when a user first lands (replaces client ensureUserDoc). */
@@ -1480,6 +1748,7 @@ async function transactionAcceptLegacyCaseInviteToken(
             role: "parent",
             caseId,
             onboardingStep: "invite_context",
+            joinedViaCoparentInvite: true,
           },
       { merge: true }
     );
@@ -1661,6 +1930,7 @@ async function transactionAcceptCoparentFirestoreInvite(
         parentType: (userData?.["parentType"] as string | undefined) ?? "mom",
         accessLevel: (userData?.["accessLevel"] as string | undefined) ?? "free",
         subscriptionTier: (userData?.["subscriptionTier"] as string | undefined) ?? "free",
+        joinedViaCoparentInvite: true,
       },
       { merge: true }
     );
@@ -2790,72 +3060,130 @@ export const revokeAttorneyCaseAccess = onCall(async (request) => {
   return { ok: true };
 });
 
-/** Push notification to co-parents when a new case thread message is created. */
+/**
+ * @deprecated Prefer onUserNotificationItemCreatedSendPush.
+ * Kept deployed as a no-op so existing triggers are not orphaned mid-rollout.
+ * Inbox NotificationService.notifyMessageSent is the source of truth for message pushes.
+ */
 export const onCaseConversationMessageCreatedSendPush = onDocumentCreated(
   {
     document: "cases/{caseId}/conversations/{conversationId}/messages/{messageId}",
     region: "us-central1",
   },
+  async () => {
+    return;
+  }
+);
+
+/** Phone push for every in-app inbox notification (expenses, messages, exchanges, …). */
+export const onUserNotificationItemCreatedSendPush = onDocumentCreated(
+  {
+    document: "notifications/{userId}/items/{itemId}",
+    region: "us-central1",
+  },
   async (event) => {
     const snap = event.data;
-    if (!snap?.exists) {
-      return;
-    }
+    if (!snap?.exists) return;
+    const userId = String(event.params["userId"] ?? "").trim();
+    if (!userId) return;
     const data = snap.data() as Record<string, unknown>;
-    const senderId = String(data["senderId"] ?? "").trim();
-    const text = String(data["text"] ?? "").trim();
-    const preview =
-      text.length > 140 ? `${text.slice(0, 140)}…` : text || "New message";
-    const caseId = String(event.params["caseId"] ?? "").trim();
-    const conversationId = String(event.params["conversationId"] ?? "").trim();
-    if (!caseId || !senderId) {
-      return;
-    }
+    if (data["pushSent"] === true) return;
 
-    const caseSnap = await db.collection("cases").doc(caseId).get();
-    if (!caseSnap.exists) {
-      return;
-    }
-    const memberIds = (caseSnap.data()?.["memberIds"] as unknown[]) ?? [];
-    const recipients = memberIds
-      .map((x) => String(x ?? "").trim())
-      .filter((uid) => uid.length > 0 && uid !== senderId);
-
-    const tokens = new Set<string>();
-    for (const uid of recipients) {
-      const uSnap = await db.collection("users").doc(uid).get();
-      const list = uSnap.data()?.["fcmTokens"] as unknown;
-      if (Array.isArray(list)) {
-        for (const t of list) {
-          const s = String(t ?? "").trim();
-          if (s.length > 10 && s.length < 512) {
-            tokens.add(s);
-          }
-        }
+    // Quiet / in-app-only notifications (e.g. "request viewed").
+    if (data["push"] === false) {
+      try {
+        await snap.ref.set(
+          {
+            pushSent: true,
+            pushSkipped: true,
+            pushSentAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (e) {
+        console.error("onUserNotificationItemCreatedSendPush skip", e);
       }
-    }
-
-    if (tokens.size === 0) {
       return;
     }
 
-    const tokenArr = Array.from(tokens).slice(0, 500);
-    const messaging = admin.messaging();
+    // Claim before send so at-least-once retries cannot double-push.
+    const claimed = await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(snap.ref);
+      if (!fresh.exists) return false;
+      const d = (fresh.data() ?? {}) as Record<string, unknown>;
+      if (d["pushSent"] === true || d["pushClaimedAt"]) return false;
+      tx.set(
+        snap.ref,
+        { pushClaimedAt: FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+      return true;
+    });
+    if (!claimed) return;
+
+    const type = String(data["type"] ?? "notice").trim() || "notice";
+    const title = String(data["title"] ?? "ParentLedger").trim() || "ParentLedger";
+    const body =
+      String(data["body"] ?? "").trim() || "You have a new update in ParentLedger.";
+    const caseId = String(data["caseId"] ?? "").trim();
+    const meta = (data["metadata"] ?? {}) as Record<string, unknown>;
+    const conversationId = String(meta["conversationId"] ?? "").trim();
+    const expenseId = String(meta["expenseId"] ?? "").trim();
+    const messageId = String(meta["messageId"] ?? "").trim();
+    const exchangeId = String(meta["exchangeId"] ?? "").trim();
+
+    const { sendPushToUsers } = await import("./fcm_push");
+    const result = await sendPushToUsers([userId], {
+      title,
+      body,
+      data: {
+        type,
+        notificationType: type,
+        caseId,
+        conversationId,
+        expenseId,
+        messageId,
+        exchangeId,
+        notificationId: String(event.params["itemId"] ?? ""),
+      },
+    });
+
     try {
-      await messaging.sendEachForMulticast({
-        tokens: tokenArr,
-        notification: {
-          title: "ParentLedger",
-          body: preview,
-        },
-        data: {
-          caseId,
-          conversationId,
-          type: "case_message",
-        },
-      });
+      if (result.successCount > 0) {
+        await snap.ref.set(
+          {
+            pushSent: true,
+            pushSentAt: FieldValue.serverTimestamp(),
+            pushSuccessCount: result.successCount,
+            pushFailureCount: result.failureCount,
+            pushTokenCount: result.tokenCount,
+          },
+          { merge: true }
+        );
+      } else if (result.tokenCount === 0) {
+        // No registered devices — keep claim so CF retries don't spam;
+        // user can still see the in-app inbox item.
+        await snap.ref.set(
+          {
+            pushDeferredNoTokens: true,
+            pushTokenCount: 0,
+          },
+          { merge: true }
+        );
+      } else {
+        // All tokens failed — clear claim so a later CF retry can try again.
+        await snap.ref.set(
+          {
+            pushClaimedAt: FieldValue.delete(),
+            pushFailureCount: result.failureCount,
+            pushTokenCount: result.tokenCount,
+            pushLastAttemptAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
     } catch (e) {
-      console.error("onCaseConversationMessageCreatedSendPush", e);
+      console.error("onUserNotificationItemCreatedSendPush mark", e);
     }
   }
 );

@@ -88,6 +88,10 @@ class CaseContext extends ChangeNotifier {
 
   String get onboardingStep => _userData['onboardingStep'] as String? ?? '';
 
+  /// True when this parent joined an existing case via co-parent invite.
+  bool get joinedViaCoparentInvite =>
+      _userData['joinedViaCoparentInvite'] == true;
+
   /// Firestore `freeTrialUsed` — once true, onboarding/manage UI hides the trial path.
   bool get freeTrialUsed => _userData['freeTrialUsed'] == true;
 

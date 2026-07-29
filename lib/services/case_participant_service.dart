@@ -30,13 +30,20 @@ class CaseParticipantService {
 
   /// After another party sends a message, increment unread for all members except sender.
   /// [conversationId] scopes badges on the messages list (iMessage-style).
+  /// Pass [knownMemberIds] to skip an extra case document read on the send path.
   static Future<void> incrementUnreadForOthers({
     required String caseId,
     required String senderId,
     required String conversationId,
+    List<String>? knownMemberIds,
   }) async {
-    final caseSnap = await _db.collection('cases').doc(caseId).get();
-    final members = List<String>.from(caseSnap.data()?['memberIds'] ?? []);
+    List<String> members;
+    if (knownMemberIds != null && knownMemberIds.isNotEmpty) {
+      members = List<String>.from(knownMemberIds);
+    } else {
+      final caseSnap = await _db.collection('cases').doc(caseId).get();
+      members = List<String>.from(caseSnap.data()?['memberIds'] ?? []);
+    }
     if (members.isEmpty) return;
 
     final batch = _db.batch();

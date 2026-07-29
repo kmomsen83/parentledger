@@ -18,6 +18,7 @@ import 'app_router.dart';
 import 'ui/splash_screen.dart';
 import 'firebase_options.dart';
 import 'providers/case_context.dart';
+import 'providers/locale_preference.dart';
 import 'providers/tone_preference.dart';
 import 'design/design.dart';
 import 'services/invite_link_service.dart';
@@ -295,7 +296,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
   void initState() {
     super.initState();
     startupDiag('AppBootstrap', 'initState → RC configure then providers');
-    PushNotificationService.start();
+    PushNotificationService.start(); // async; registers FCM when auth ready
     _servicesReady = _initializeNonFirebaseServices();
   }
 
@@ -350,6 +351,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
         return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => TonePreference()),
+        ChangeNotifierProvider(create: (_) => LocalePreference()),
         ChangeNotifierProvider(
           create: (_) {
             final sub = SubscriptionService();
@@ -388,6 +390,14 @@ class ParentLedgerApp extends StatefulWidget {
 }
 
 class _ParentLedgerAppState extends State<ParentLedgerApp> {
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    PushNotificationService.bindNavigator(_navKey);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -406,8 +416,15 @@ class _ParentLedgerAppState extends State<ParentLedgerApp> {
 
   @override
   Widget build(BuildContext context) {
+    final localePrefs = context.watch<LocalePreference>();
+    final resolved = LocalePreference.resolve(
+      WidgetsBinding.instance.platformDispatcher.locale,
+      localePrefs.override,
+    );
     return MaterialApp(
+      navigatorKey: _navKey,
       debugShowCheckedModeBanner: false,
+      locale: resolved,
       onGenerateTitle: (context) {
         try {
           final loc = AppLocalizations.of(context);
@@ -419,14 +436,12 @@ class _ParentLedgerAppState extends State<ParentLedgerApp> {
       },
       theme: appTheme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
+      supportedLocales: LocalePreference.supported,
       localeResolutionCallback: (deviceLocale, supportedLocales) {
-        for (final locale in supportedLocales) {
-          if (locale.languageCode == deviceLocale?.languageCode) {
-            return locale;
-          }
-        }
-        return supportedLocales.first;
+        return LocalePreference.resolve(
+          deviceLocale,
+          localePrefs.override,
+        );
       },
       home: kIsWeb ? const AppRouter() : const SplashScreen(),
       routes: <String, WidgetBuilder>{

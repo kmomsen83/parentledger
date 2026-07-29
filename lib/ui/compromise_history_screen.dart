@@ -80,7 +80,7 @@ class CompromiseHistoryScreen extends StatelessWidget {
     }
     if (rejected >= 3 && finalized > 0 && rejected > finalized * 2) {
       return 'Rejections are elevated versus finalized agreements. '
-          'Try smaller, specific asks and review framing in the AI Fairness Engine.';
+          'Try smaller, specific asks and review framing in the Ryno Fairness Engine.';
     }
     if (finalized > 0 && rejected == 0 && open == 0) {
       return 'All recorded negotiations in this view reached a finalized agreement—strong documentation for your file.';

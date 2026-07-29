@@ -1,10 +1,10 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Create your ParentLedger account</title>
-  <meta name="description" content="ParentLedger is in private beta. Request access and we'll reach out with onboarding instructions for iOS or Android." />
+  <meta name="description" content="Create a ParentLedger counsel account on the web, or download the co-parent app for iOS and Android." />
   <meta name="theme-color" content="#1f4f9e" />
   <meta name="robots" content="noindex" />
   <link rel="canonical" href="https://parentledger.org/register" />
@@ -21,19 +21,31 @@
   <header class="nav" role="banner">
     <div class="container nav__inner">
       <a class="nav__brand" href="/landing">
-        <span class="nav__brand-mark" aria-hidden="true">PL</span>
+        <img class="nav__brand-mark" src="/brand-icon.png?v=20260720c" width="40" height="40" alt="ParentLedger app icon" />
         ParentLedger
       </a>
       <nav class="nav__links" aria-label="Primary">
-        <a href="/#features">Features</a>
-        <a href="/#pricing">Pricing</a>
-        <a href="/#security">Security</a>
-        <a href="/#contact">Contact</a>
+        <a href="/landing#features">Features</a>
+        <a href="/landing#pricing">Pricing</a>
+        <a href="/landing#security">Security</a>
+        <a href="/landing#contact">Contact</a>
       </nav>
       <div class="nav__cta">
-        <a class="btn btn--ghost" href="/login">Sign in</a>
-        <a class="btn btn--primary" href="#join">Join Beta</a>
-        <button class="nav__toggle" type="button" aria-label="Open menu" aria-expanded="false" data-nav-toggle>
+        <label class="nav__lang">
+          <span class="visually-hidden" data-i18n="language">Language</span>
+          <select data-lang-select aria-label="Language">
+            <option value="en">English</option>
+            <option value="de">Deutsch</option>
+            <option value="es-ES">Español (España)</option>
+            <option value="es-419">Español (LatAm)</option>
+            <option value="fr">Français</option>
+            <option value="it">Italiano</option>
+            <option value="pt-BR">Português (Brasil)</option>
+          </select>
+        </label>
+        <a class="btn btn--ghost" href="/attorney" data-i18n="regAttySignIn">Attorney sign in</a>
+        <a class="btn btn--primary" href="/attorney/register" data-i18n="regCreateCounsel">Create counsel account</a>
+        <button class="nav__toggle" type="button" aria-label="Open menu" data-i18n-aria="openMenu" aria-expanded="false" data-nav-toggle>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="3" y1="6" x2="21" y2="6"></line>
             <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -43,46 +55,42 @@
       </div>
     </div>
     <div class="nav__mobile" data-nav-mobile>
-      <a href="/#features">Features</a>
-      <a href="/#pricing">Pricing</a>
-      <a href="/#security">Security</a>
-      <a href="/#contact">Contact</a>
-      <a href="/login">Sign in</a>
-      <a class="btn btn--primary btn--block" href="#join">Join Beta</a>
+      <a href="/landing#features">Features</a>
+      <a href="/landing#pricing">Pricing</a>
+      <a href="/landing#security">Security</a>
+      <a href="/landing#contact">Contact</a>
+      <a class="btn btn--ghost btn--block" href="/attorney">Attorney sign in</a>
+      <a class="btn btn--primary btn--block" href="/attorney/register">Create counsel account</a>
     </div>
   </header>
 
   <main class="bridge" id="join">
     <div class="container">
       <div class="bridge__card">
-        <span class="eyebrow eyebrow--accent">Create account</span>
-        <h1>Start with ParentLedger on the web</h1>
-        <p>
-          Attorneys and co-parents can create an account in the web app with a
-          phone number — the same login works on iPhone, Android, and your browser.
+        <span class="eyebrow eyebrow--accent" data-i18n="regEyebrow">Create account</span>
+        <h1 data-i18n="regTitle">Get started with ParentLedger</h1>
+        <p data-i18n="regLead">
+          Attorneys can create a free counsel account on the web. Co-parents should download the ParentLedger app to set up their household.
         </p>
 
         <div class="bridge__cta" style="margin-bottom: 24px;">
-          <a class="btn btn--primary" href="/?signin=1">Create account on the web</a>
-          <a class="btn btn--ghost" href="/login">Sign in instead</a>
+          <a class="btn btn--primary" href="/attorney/register" data-i18n="regCreateCounsel">Create counsel account</a>
+          <a class="btn btn--ghost" href="/attorney" data-i18n="regAttySignIn">Attorney sign in</a>
         </div>
 
-        <p style="font-size: 0.95rem; color: var(--pl-text-dim); margin-bottom: 16px;">
-          <strong>Attorneys:</strong> choose <em>Attorney</em> during setup for free counsel access.
-        </p>
-
         <ol class="bridge__steps">
-          <li>Open the web app and sign in with your phone number.</li>
-          <li>Complete onboarding — attorney, parent, or invited co-parent.</li>
-          <li>Optionally install the mobile app later; your account stays the same.</li>
+          <li>Open the counsel portal and create your attorney account.</li>
+          <li>Complete verification and accept client invitations.</li>
+          <li>Co-parents: download the mobile app to create a parent account.</li>
         </ol>
 
         <div class="bridge__cta">
+          <a class="btn btn--ghost" href="/landing#download">Get the co-parent app</a>
           <a
             class="btn btn--ghost"
-            href="mailto:support@parentledger.org?subject=ParentLedger%20Beta%20access&body=Hi%20ParentLedger%20team%2C%0A%0AI%E2%80%99d%20like%20to%20join%20the%20beta.%0A%0ARole%3A%20(parent%20or%20attorney)%0ADevice%3A%20(iOS%20or%20Android)%0APhone%20country%3A%0A%0AThanks%21"
+            href="mailto:support@parentledger.org?subject=ParentLedger%20support&body=Hi%20ParentLedger%20team%2C%0A%0AI%20have%20a%20question%20about%20ParentLedger.%0A%0ARole%3A%20(parent%20or%20attorney)%0ADevice%3A%20(iOS%20or%20Android)%0A%0AThanks%21"
           >
-            Request beta invite by email
+            Contact support
           </a>
         </div>
 
@@ -110,6 +118,7 @@
     </div>
   </footer>
 
+  <script src="/i18n/site-strings.js" defer></script>
   <script src="/main.js" defer></script>
 </body>
 </html>

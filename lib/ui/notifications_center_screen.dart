@@ -11,8 +11,16 @@ import '../services/case_switcher_service.dart';
 import '../services/notification_service.dart';
 import 'attorney/client_case_screen.dart';
 import 'case_unified_timeline_screen.dart';
-import 'expenses_list_screen.dart';
+import 'finance/finance_expense_detail_screen.dart';
+import 'finance/finance_nav.dart';
+import 'conversation_thread_screen.dart';
 import 'messages_inbox_screen.dart';
+import '../services/case_messaging_service.dart';
+import '../services/case_thread_catalog.dart';
+import '../services/finance/feature_flags_service.dart';
+import '../services/finance/finance_expense_service.dart';
+import 'parent/client_attorney_message_detail_screen.dart';
+import 'parent/client_attorney_messages_screen.dart';
 
 class NotificationsCenterScreen extends StatefulWidget {
   const NotificationsCenterScreen({super.key});
@@ -163,9 +171,7 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
     if (!context.mounted) return;
 
     Widget? next;
-    if (session.isAttorney &&
-        counselCat.isNotEmpty &&
-        caseId.isNotEmpty) {
+    if (session.isAttorney && counselCat.isNotEmpty && caseId.isNotEmpty) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (_) => ClientCaseScreen(clientId: caseId),
@@ -175,11 +181,61 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
     }
 
     switch (type) {
+      case 'attorney_client_message':
+        final meta = data['metadata'];
+        final mid = (data['messageId'] ??
+                (meta is Map ? meta['messageId'] : '') ??
+                '')
+            .toString()
+            .trim();
+        if (mid.isNotEmpty) {
+          next = ClientAttorneyMessageDetailScreen(messageId: mid);
+        } else {
+          next = const ClientAttorneyMessagesScreen();
+        }
+        break;
       case 'message':
-        next = const MessagesInboxScreen();
+        final meta = data['metadata'];
+        final conversationId = meta is Map
+            ? (meta['conversationId'] ?? '').toString().trim()
+            : '';
+        if (targetCaseId.isNotEmpty && conversationId.isNotEmpty) {
+          next = ConversationThreadScreen(
+            title: CaseThreadCatalog.defaultTitleForId(conversationId),
+            caseId: targetCaseId,
+            conversationId: conversationId,
+          );
+        } else if (targetCaseId.isNotEmpty) {
+          next = ConversationThreadScreen(
+            title: CaseThreadCatalog.defaultTitleForId(
+              CaseMessagingService.defaultConversationId,
+            ),
+            caseId: targetCaseId,
+            conversationId: CaseMessagingService.defaultConversationId,
+          );
+        } else {
+          next = const MessagesInboxScreen();
+        }
         break;
       case 'expense':
-        next = const ExpensesListScreen();
+        final meta = data['metadata'];
+        final expenseId =
+            meta is Map ? (meta['expenseId'] ?? '').toString() : '';
+        final financeSchema = meta is Map ? meta['financeSchema'] : null;
+        FeatureFlagsService.instance.ensureStarted();
+        final flags = await FeatureFlagsService.instance.fetchOnce();
+        if (!context.mounted) return;
+        if (FinanceExpenseService.isClientEnabled(flags) &&
+            financeSchema == 1 &&
+            expenseId.isNotEmpty) {
+          next = FinanceExpenseDetailScreen(expenseId: expenseId);
+        } else if (FinanceExpenseService.isClientEnabled(flags)) {
+          await FinanceNav.openExpensesHub(context);
+          return;
+        } else {
+          await FinanceNav.openExpensesHub(context);
+          return;
+        }
         break;
       case 'alert':
       case 'system':
@@ -218,6 +274,17 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
         backgroundColor: PLDesign.surface,
         foregroundColor: PLDesign.textPrimary,
         actions: [
+          if (!isAttorney)
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ClientAttorneyMessagesScreen(),
+                  ),
+                );
+              },
+              child: const Text('Attorney Messages'),
+            ),
           TextButton(
             onPressed: () async {
               await NotificationService.markAllAsRead(uid);
@@ -251,8 +318,7 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
               );
             }
 
-            List<QueryDocumentSnapshot<Map<String, dynamic>>> visible =
-                docs;
+            List<QueryDocumentSnapshot<Map<String, dynamic>>> visible = docs;
             if (isAttorney && prefs != null) {
               visible = docs
                   .where((d) => _passesCounselFilter(d.data(), prefs))
@@ -264,8 +330,7 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
               children: [
                 if (isAttorney && prefs != null) ...[
                   Padding(
-                    padding:
-                        const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                     child: Text(
                       'Show types',
                       style: PLDesign.caption.copyWith(
@@ -275,8 +340,7 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
                     ),
                   ),
                   Padding(
-                    padding:
-                        const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
                     child: Wrap(
                       spacing: 6,
                       runSpacing: 6,
@@ -325,8 +389,7 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
                             final icon = _iconForNotification(n);
                             return InkWell(
                               borderRadius: BorderRadius.circular(18),
-                              onTap: () =>
-                                  _openNotification(context, uid, doc),
+                              onTap: () => _openNotification(context, uid, doc),
                               child: Container(
                                 margin: const EdgeInsets.only(bottom: 12),
                                 padding: const EdgeInsets.all(14),
@@ -335,22 +398,19 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
                                   borderRadius: BorderRadius.circular(18),
                                   border: Border.all(
                                     color: read
-                                        ? PLDesign.border
-                                            .withValues(alpha: 0.7)
+                                        ? PLDesign.border.withValues(alpha: 0.7)
                                         : accent.withValues(alpha: 0.55),
                                   ),
                                   boxShadow: PLDesign.softShadow,
                                 ),
                                 child: Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Container(
                                       width: 40,
                                       height: 40,
                                       decoration: BoxDecoration(
-                                        color:
-                                            accent.withValues(alpha: 0.18),
+                                        color: accent.withValues(alpha: 0.18),
                                         shape: BoxShape.circle,
                                       ),
                                       child: Icon(icon, color: accent),
@@ -366,8 +426,7 @@ class _NotificationsCenterScreenState extends State<NotificationsCenterScreen> {
                                               Expanded(
                                                 child: Text(
                                                   title,
-                                                  style: PLDesign.body
-                                                      .copyWith(
+                                                  style: PLDesign.body.copyWith(
                                                     fontWeight: read
                                                         ? FontWeight.w600
                                                         : FontWeight.w800,

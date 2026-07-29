@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
 import '../models/child_model.dart';
+import '../utils/child_age.dart';
 
 class ChildService {
 static final _db = FirebaseFirestore.instance;
@@ -64,9 +65,7 @@ int? age,
 await createChild(
 caseId: caseId,
 name: name,
-dob: DateTime.now().subtract(
-Duration(days: (age ?? 5) * 365),
-),
+dob: approximateDobFromAge(age ?? 5),
 gender: "unknown",
 );
 }

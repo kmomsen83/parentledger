@@ -1,7 +1,11 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../design/design.dart';
+import '../../design/pl_brand_mark.dart';
+import '../../services/attorney_firm_admin_service.dart';
+import '../../services/counsel_portal_cache.dart';
 
 class WebNavItem {
   const WebNavItem({
@@ -62,23 +66,7 @@ class WebShell extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: PLDesign.primary.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Text(
-                                'PL',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 15,
-                                ),
-                              ),
-                            ),
+                            const PLBrandMark(size: 40),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -137,7 +125,10 @@ class WebShell extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
                         TextButton.icon(
-                          onPressed: () => FirebaseAuth.instance.signOut(),
+                          onPressed: () {
+                            CounselPortalCache.instance.clearOnSignOut();
+                            FirebaseAuth.instance.signOut();
+                          },
                           icon: const Icon(Icons.logout, size: 16),
                           label: const Text('Sign out'),
                           style: TextButton.styleFrom(
@@ -187,6 +178,8 @@ class WebShell extends StatelessWidget {
                           ),
                           const Spacer(),
                           if (headerActions != null) ...headerActions!,
+                          if (headerActions != null) const SizedBox(width: 12),
+                          const _CounselHeaderIdentity(),
                         ],
                       ),
                     ),
@@ -203,6 +196,84 @@ class WebShell extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Top-right firm + attorney identity for the counsel portal chrome.
+class _CounselHeaderIdentity extends StatelessWidget {
+  const _CounselHeaderIdentity();
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const SizedBox.shrink();
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
+      builder: (context, snap) {
+        final d = snap.data?.data() ?? const <String, dynamic>{};
+        final first = (d['firstName'] ?? '').toString().trim();
+        final last = (d['lastName'] ?? '').toString().trim();
+        final full = (d['fullName'] ?? '').toString().trim();
+        final attorneyName = full.isNotEmpty
+            ? full
+            : ('$first $last'.trim().isNotEmpty
+                ? '$first $last'.trim()
+                : (FirebaseAuth.instance.currentUser?.email ?? 'Counsel'));
+        final personalFirm = (d['firmName'] ?? '').toString().trim();
+        final orgId = (d['organizationId'] ?? '').toString().trim();
+
+        Widget chip(String firm) {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  firm,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: Color(0xff0f172a),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  attorneyName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: Color(0xff64748b),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        if (orgId.isEmpty) {
+          return chip(personalFirm.isEmpty ? 'Counsel workspace' : personalFirm);
+        }
+
+        return StreamBuilder<FirmOrganization?>(
+          stream: AttorneyFirmAdminService.watchOrganization(orgId),
+          builder: (context, orgSnap) {
+            final orgName = orgSnap.data?.displayName.trim() ?? '';
+            final firm = orgName.isNotEmpty
+                ? orgName
+                : (personalFirm.isEmpty ? 'Counsel workspace' : personalFirm);
+            return chip(firm);
+          },
+        );
+      },
     );
   }
 }

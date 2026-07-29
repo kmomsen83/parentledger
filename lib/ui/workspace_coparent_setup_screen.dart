@@ -28,7 +28,50 @@ class _WorkspaceCoparentSetupScreenState
   @override
   void initState() {
     super.initState();
-    _createInvite();
+    _bootstrap();
+  }
+
+  /// Invitees who already joined a case should never create a new invite.
+  Future<void> _bootstrap() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      await _createInvite();
+      return;
+    }
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = snap.data();
+      final caseId = (data?['caseId'] as String?)?.trim() ?? '';
+      final viaInvite = data?['joinedViaCoparentInvite'] == true;
+      var shouldSkipInviteSetup = viaInvite;
+      if (!shouldSkipInviteSetup && caseId.isNotEmpty) {
+        final caseSnap = await FirebaseFirestore.instance
+            .collection('cases')
+            .doc(caseId)
+            .get();
+        final ownerId = (caseSnap.data()?['ownerId'] as String?)?.trim();
+        // Already on someone else's case — continue as invitee, don't mint a new invite.
+        if (ownerId != null &&
+            ownerId.isNotEmpty &&
+            ownerId != user.uid) {
+          shouldSkipInviteSetup = true;
+        }
+      }
+      if (shouldSkipInviteSetup) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set(
+          {
+            'onboardingStep': OnboardingSteps.coparentInvited,
+            if (!viaInvite) 'joinedViaCoparentInvite': true,
+          },
+          SetOptions(merge: true),
+        );
+        return;
+      }
+    } catch (_) {}
+    await _createInvite();
   }
 
   Future<void> _createInvite() async {

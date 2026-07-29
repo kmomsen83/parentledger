@@ -8,13 +8,29 @@
   "scripts": {
     "build": "tsc",
     "lint": "tsc --noEmit",
-    "set-admin": "node scripts/set-admin-claim.mjs"
+    "set-admin": "node scripts/set-admin-claim.mjs",
+    "test:finance": "npm run build && node lib/finance/split_engine_selftest.js && node lib/finance/payments/remaining_balance_selftest.js && node lib/finance/payments/batch_eligibility_selftest.js",
+    "test:legaltech": "npm run build && node lib/legaltech/legaltech_foundation_selftest.js",
+    "test:integrity": "npm run build && node lib/legaltech/integrity/integrity_selftest.js",
+    "test:exhibits": "npm run build && node lib/legaltech/exhibits/exhibit_selftest.js",
+    "test:team-exhibits": "npm run build && node lib/legaltech/exhibits/team_exhibit_selftest.js",
+    "test:analytics": "npm run build && node lib/legaltech/analytics/analytics_selftest.js",
+    "test:decision-logs": "npm run build && node lib/legaltech/decision_logs/decision_log_selftest.js",
+    "test:financial-review": "npm run build && node lib/legaltech/financial_review/financial_review_selftest.js",
+    "test:deposition": "npm run build && node lib/legaltech/deposition/deposition_selftest.js",
+    "test:integrations": "npm run build && node lib/legaltech/integrations/integrations_selftest.js",
+    "test:jurisdictional": "npm run build && node lib/legaltech/jurisdictional/jurisdictional_selftest.js",
+    "test:custodian": "npm run build && node lib/legaltech/custodian/custodian_selftest.js",
+    "test:safety": "npm run build && node lib/legaltech/safety/safety_selftest.js",
+    "test:counsel-search": "node src/__tests__/counsel_search_rank.selftest.js",
+    "test:attorney-messaging": "npm run build && node lib/attorney_messaging/attorney_message_selftest.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
     "@sendgrid/mail": "^8.1.6",
     "firebase-admin": "^12.6.0",
-    "firebase-functions": "^5.1.1"
+    "firebase-functions": "^5.1.1",
+    "stripe": "^18.5.0"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",

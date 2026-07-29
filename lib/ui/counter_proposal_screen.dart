@@ -175,7 +175,7 @@ color: Colors.deepPurple),
 SizedBox(width: 10),
 Expanded(
 child: Text(
-"AI Fairness Score: Balanced",
+"Ryno Fairness Score: Balanced",
 style: TextStyle(
 fontWeight:
 FontWeight.w700),

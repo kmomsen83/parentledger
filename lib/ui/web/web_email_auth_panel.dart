@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 
 /// Email + password sign-in for the website (attorneys and returning users).
 class WebEmailLoginPanel extends StatefulWidget {
-  const WebEmailLoginPanel({super.key});
+  const WebEmailLoginPanel({super.key, this.attorneyOnlyCopy = false});
+
+  /// When true, error copy stays counsel-focused (no co-parent phone guidance).
+  final bool attorneyOnlyCopy;
 
   @override
   State<WebEmailLoginPanel> createState() => _WebEmailLoginPanelState();
@@ -82,8 +85,11 @@ class _WebEmailLoginPanelState extends State<WebEmailLoginPanel> {
   String _friendlyError(FirebaseAuthException e) {
     switch (e.code) {
       case 'user-not-found':
-        return 'No account found with that email. If you signed up with your '
-            'phone number, use the Phone tab instead.';
+        return widget.attorneyOnlyCopy
+            ? 'No counsel account found with that email. Create a free counsel '
+                'account below, or try the Phone tab if you registered by SMS.'
+            : 'No account found with that email. If you signed up with your '
+                'phone number, use the Phone tab instead.';
       case 'wrong-password':
       case 'invalid-credential':
         return 'Incorrect email or password. Use "Forgot password" if you '
@@ -151,7 +157,11 @@ class _WebEmailLoginPanelState extends State<WebEmailLoginPanel> {
                     width: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Sign in'),
+                : Text(
+                    widget.attorneyOnlyCopy
+                        ? 'Sign in to counsel workspace'
+                        : 'Sign in',
+                  ),
           ),
         ),
         const SizedBox(height: 8),

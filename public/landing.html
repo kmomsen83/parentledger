@@ -1,20 +1,30 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ParentLedger — Co-parenting records, schedules, expenses, and communication in one secure place</title>
-  <meta name="description" content="ParentLedger helps co-parents organize custody schedules, shared expenses, messages, exchanges, and court-ready documentation in one secure place." />
+  <title data-i18n="title">ParentLedger — Co-parenting app for custody documentation &amp; attorney workspace</title>
+  <meta name="description" data-i18n-content="description" content="ParentLedger is the co-parenting app for custody schedules, shared expenses, secure messages, exchange check-ins, and court-ready parenting records—plus a free attorney workspace for family law." />
+  <meta name="keywords" content="co-parenting app, custody documentation, shared parenting app, court-ready parenting records, family law organization, attorney workspace" />
   <meta name="theme-color" content="#1f4f9e" />
+  <meta name="robots" content="index,follow" />
   <link rel="canonical" href="https://parentledger.org/landing" />
-  <meta property="og:title" content="ParentLedger — Organized co-parenting records" />
-  <meta property="og:description" content="Custody schedules, shared expenses, messages, exchanges, and court-ready documentation in one secure place for co-parents and their attorneys." />
+  <link rel="alternate" hreflang="en" href="https://parentledger.org/landing" />
+  <link rel="alternate" hreflang="de-DE" href="https://parentledger.org/landing?lang=de" />
+  <link rel="alternate" hreflang="es-ES" href="https://parentledger.org/landing?lang=es-ES" />
+  <link rel="alternate" hreflang="es-419" href="https://parentledger.org/landing?lang=es-419" />
+  <link rel="alternate" hreflang="fr-FR" href="https://parentledger.org/landing?lang=fr" />
+  <link rel="alternate" hreflang="it-IT" href="https://parentledger.org/landing?lang=it" />
+  <link rel="alternate" hreflang="pt-BR" href="https://parentledger.org/landing?lang=pt-BR" />
+  <link rel="alternate" hreflang="x-default" href="https://parentledger.org/landing" />
+  <meta property="og:title" content="ParentLedger — Protect your children and your future" />
+  <meta property="og:description" content="Keep messages, custody schedules, expenses, documents, and exchanges organized in one secure place. Free attorney workspace for family law." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://parentledger.org/" />
   <meta property="og:site_name" content="ParentLedger" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="ParentLedger — Organized co-parenting records" />
-  <meta name="twitter:description" content="Custody schedules, shared expenses, messages, exchanges, and court-ready documentation in one secure place." />
+  <meta name="twitter:title" content="ParentLedger — Co-parenting records that stay court-ready" />
+  <meta name="twitter:description" content="Custody schedules, expenses, messaging, exchanges, and attorney-ready exports in one secure workspace." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -22,30 +32,118 @@
     rel="stylesheet"
   />
   <link rel="icon" type="image/png" href="/favicon.png" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=20260729a" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "ParentLedger",
+        "applicationCategory": "LifestyleApplication",
+        "operatingSystem": "iOS, Android, Web",
+        "description": "Co-parenting app for custody documentation, shared expenses, secure messaging, exchange check-ins, and a free family-law attorney workspace.",
+        "url": "https://parentledger.org/",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD",
+          "description": "Free trial month for parents; free attorney workspace"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How does ParentLedger help before court?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "ParentLedger keeps messages, schedules, expenses, documents, and exchanges organized with timestamps so you can export clear, court-ready records when needed."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can attorneys access my information?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Only if you invite them. Linked attorneys get read-only access to the matter you authorize through the free Attorney Workspace."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does my co-parent need the app?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "For the best experience both parents should use ParentLedger so schedules, expenses, and messages stay in one shared record. You can still organize your side while inviting them."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I export records?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Export organized PDFs of timelines, messages, expenses, and document indexes for your attorney or personal records."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is there a free trial?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Parents can start with a free month in the app. Attorney Workspace access is free for family law counsel."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How secure is my data?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "ParentLedger uses modern security practices including encrypted transit, secure cloud storage, and private accounts. You control who is invited to your matter."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
-  <!-- ================= NAV ================= -->
+  <a class="skip-link" href="#main" data-i18n="skipContent">Skip to content</a>
+
   <header class="nav" role="banner">
     <div class="container nav__inner">
-      <a class="nav__brand" href="/landing">
-        <span class="nav__brand-mark" aria-hidden="true">PL</span>
+      <a class="nav__brand" href="/landing" aria-label="ParentLedger home">
+        <img class="nav__brand-mark" src="/brand-icon.png?v=20260720c" width="40" height="40" alt="ParentLedger app icon" />
         ParentLedger
       </a>
       <nav class="nav__links" aria-label="Primary">
-        <a href="#attorneys">For attorneys</a>
-        <a href="#features">Features</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#security">Security</a>
-        <a href="#contact">Contact</a>
+        <a href="#why" data-i18n="navWhy">Why ParentLedger</a>
+        <a href="#attorneys" data-i18n="navAttorneys">For attorneys</a>
+        <a href="#how" data-i18n="navHow">How it works</a>
+        <a href="#compare" data-i18n="navCompare">Compare</a>
+        <a href="#faq" data-i18n="navFaq">FAQ</a>
       </nav>
       <div class="nav__cta">
-        <a class="btn btn--ghost" href="/?signin=1">Sign in</a>
-        <a class="btn btn--primary" href="/?signin=1">Attorney sign in</a>
+        <label class="nav__lang">
+          <span class="visually-hidden" data-i18n="language">Language</span>
+          <select data-lang-select aria-label="Language">
+            <option value="en">English</option>
+            <option value="de">Deutsch</option>
+            <option value="es-ES">Español (España)</option>
+            <option value="es-419">Español (LatAm)</option>
+            <option value="fr">Français</option>
+            <option value="it">Italiano</option>
+            <option value="pt-BR">Português (Brasil)</option>
+          </select>
+        </label>
+        <a class="btn btn--ghost" href="/attorney" data-i18n="navAttorneyWorkspace">Attorney Workspace</a>
+        <a class="btn btn--primary" href="#download" data-i18n="navStartFree">Start free month</a>
         <button
           class="nav__toggle"
           type="button"
           aria-label="Open menu"
+          data-i18n-aria="openMenu"
           aria-expanded="false"
           data-nav-toggle
         >
@@ -58,625 +156,491 @@
       </div>
     </div>
     <div class="nav__mobile" data-nav-mobile>
-      <a href="#attorneys">For attorneys</a>
-      <a href="#features">Features</a>
-      <a href="#pricing">Pricing</a>
-      <a href="#security">Security</a>
-      <a href="#contact">Contact</a>
-      <a class="btn btn--primary btn--block" href="/?signin=1">Sign in</a>
+      <label class="nav__lang nav__lang--mobile">
+        <span data-i18n="language">Language</span>
+        <select data-lang-select aria-label="Language">
+          <option value="en">English</option>
+          <option value="de">Deutsch</option>
+          <option value="es-ES">Español (España)</option>
+          <option value="es-419">Español (LatAm)</option>
+          <option value="fr">Français</option>
+          <option value="it">Italiano</option>
+          <option value="pt-BR">Português (Brasil)</option>
+        </select>
+      </label>
+      <a href="#why" data-i18n="navWhy">Why ParentLedger</a>
+      <a href="#attorneys" data-i18n="navAttorneys">For attorneys</a>
+      <a href="#how" data-i18n="navHow">How it works</a>
+      <a href="#compare" data-i18n="navCompare">Compare</a>
+      <a href="#faq" data-i18n="navFaq">FAQ</a>
+      <a class="btn btn--ghost btn--block" href="/attorney" data-i18n="navAttorneyWorkspace">Attorney Workspace</a>
+      <a class="btn btn--primary btn--block" href="#download" data-i18n="navStartFreeLong">Start Your Free Month</a>
     </div>
   </header>
 
-  <!-- ================= HERO ================= -->
-  <section class="hero">
-    <div class="container hero__grid">
-      <div class="hero__copy">
-        <span class="eyebrow">Built for family law attorneys &amp; co-parents</span>
-        <h1>
-          Counsel workspace and co-parenting records in one secure place.
-        </h1>
-        <p class="hero__lead">
-          Attorneys get a free counsel dashboard on any computer. Co-parents set up
-          their account in the ParentLedger mobile app, then can sign in on the web
-          to view records after setup is complete.
-        </p>
-        <div class="hero__cta">
-          <a class="btn btn--primary btn--lg" href="/?signin=1">Attorney sign in</a>
-          <a class="btn btn--ghost btn--lg" href="#beta">Get the co-parent app</a>
-        </div>
-        <div class="hero__meta">
-          <span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-            Secure cloud sync
-          </span>
-          <span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-            Timestamped records
-          </span>
-          <span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-            User-controlled sharing
-          </span>
-        </div>
-      </div>
-
-      <!-- ===== phone mockup ===== -->
-      <div class="hero__visual" aria-hidden="true">
-        <div class="mockup">
-          <div class="mockup__screen">
-            <div class="mockup__topbar">
-              <span>This week</span>
-              <span class="mockup__hello">Welcome back</span>
-            </div>
-            <div class="mockup__cards">
-              <div class="mockup__card">
-                <div class="mockup__card-title">
-                  Custody calendar
-                  <span class="mockup__pill">Synced</span>
-                </div>
-                <div class="mockup__card-meta">Mom · Dad rotation</div>
-                <div class="mockup__week">
-                  <span class="is-mom">M</span>
-                  <span class="is-mom">T</span>
-                  <span class="is-dad">W</span>
-                  <span class="is-dad">T</span>
-                  <span class="is-mom">F</span>
-                  <span class="is-mom">S</span>
-                  <span class="is-dad">S</span>
-                </div>
-              </div>
-              <div class="mockup__card">
-                <div class="mockup__card-title">
-                  Soccer practice — Liam
-                  <span class="mockup__pill mockup__pill--blue">4:30 PM</span>
-                </div>
-                <div class="mockup__card-meta">Riverside Field · pickup by Dad</div>
-              </div>
-              <div class="mockup__card">
-                <div class="mockup__card-title">
-                  Pediatrician copay
-                  <span class="mockup__pill mockup__pill--warm">$48 pending</span>
-                </div>
-                <div class="mockup__card-meta">Submitted Tue · receipt attached</div>
-              </div>
-              <div class="mockup__card">
-                <div class="mockup__card-title">
-                  Exchange check-in
-                  <span class="mockup__pill">On time</span>
-                </div>
-                <div class="mockup__card-meta">5:58 PM · Library parking lot</div>
-              </div>
-            </div>
+  <main id="main">
+    <!-- ================= HERO ================= -->
+    <section class="hero hero--premium" aria-labelledby="hero-title">
+      <div class="hero__glow" aria-hidden="true"></div>
+      <div class="container hero__grid">
+        <div class="hero__copy reveal">
+          <p class="hero__brand-signal">ParentLedger</p>
+          <h1 id="hero-title" data-i18n="heroTitle">
+            The co-parenting app that protects your children—and your future.
+          </h1>
+          <p class="hero__lead" data-i18n="heroLead">
+            Keep messages, custody schedules, expenses, documents, and exchanges organized in one secure place. When life gets complicated, ParentLedger helps you stay prepared.
+          </p>
+          <div class="hero__cta">
+            <a class="btn btn--primary btn--lg" href="#download" data-i18n="ctaStartFree">Start Your Free Month</a>
+            <a class="btn btn--ghost btn--lg" href="/attorney" data-i18n="ctaAttorney">Attorney Workspace</a>
           </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= ATTORNEYS ================= -->
-  <section id="attorneys" class="section">
-    <div class="container">
-      <div class="section__head">
-        <span class="eyebrow eyebrow--accent">For family law attorneys</span>
-        <h2>Your counsel workspace on any computer.</h2>
-        <p>
-          Review linked client matters in a browser-friendly dashboard — split client list
-          and matter detail, exports, timelines, and messages. Free for attorneys.
-        </p>
-      </div>
-      <div class="why">
-        <div class="why__list">
-          <div class="why__item">
-            <div class="why__num">✓</div>
-            <div>
-              <h3>Split-screen matter review</h3>
-              <p>Select a client on the left; timeline, messages, documents, and exports open on the right.</p>
-            </div>
+          <div class="hero__stores" aria-label="Download the app">
+            <a class="store-badge" href="https://apps.apple.com/us/search?term=ParentLedger" target="_blank" rel="noopener noreferrer">
+              <img class="store-badge__img store-badge__img--apple" src="/images/store/app-store-badge.svg" alt="Download on the App Store" width="120" height="40" loading="lazy" decoding="async">
+            </a>
+            <a class="store-badge" href="https://play.google.com/store/apps/details?id=com.parentledger.app" target="_blank" rel="noopener noreferrer">
+              <img class="store-badge__img store-badge__img--google" src="/images/store/google-play-badge.png" alt="Get it on Google Play" width="135" height="40" loading="lazy" decoding="async">
+            </a>
           </div>
-          <div class="why__item">
-            <div class="why__num">✓</div>
-            <div>
-              <h3>Email or phone sign-in</h3>
-              <p>Create your counsel account with your work email and password, or sign in with your phone number — one secure account on web and mobile.</p>
-            </div>
-          </div>
-          <div class="why__item">
-            <div class="why__num">✓</div>
-            <div>
-              <h3>Court-ready PDF exports</h3>
-              <p>Pick a date range and export timelines, messages, and the document index into a professionally formatted, certified PDF report.</p>
-            </div>
-          </div>
-          <div class="why__item">
-            <div class="why__num">✓</div>
-            <div>
-              <h3>Read-only client access</h3>
-              <p>Parents control what you see. You review organized records without taking ownership of the case.</p>
-            </div>
-          </div>
-        </div>
-        <div class="why__visual">
-          <div class="bridge__card" style="margin: 0;">
-            <span class="eyebrow">Counsel workspace</span>
-            <h3 style="margin: 0 0 12px; font-size: 1.35rem;">Open your workspace</h3>
-            <p style="margin: 0 0 20px; color: var(--pl-text-dim); line-height: 1.5;">
-              New here? Create a free counsel account with your work email in under a minute.
-              Already registered? Sign in with email or phone.
-            </p>
-            <a class="btn btn--primary btn--block" href="/?signin=1&amp;register=attorney">Create counsel account</a>
-            <div style="height: 10px;"></div>
-            <a class="btn btn--ghost btn--block" href="/?signin=1">Attorney sign in</a>
-            <p style="margin: 16px 0 0; font-size: 0.88rem; color: var(--pl-text-dim);">
-              Co-parents: <a href="#beta" style="color: inherit;">download the app</a> to create your account.
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= FEATURES ================= -->
-  <section id="features" class="section section--muted">
-    <div class="container">
-      <div class="section__head">
-        <span class="eyebrow eyebrow--accent">Features</span>
-        <h2>Everything co-parenting requires, in one organized workspace.</h2>
-        <p>
-          Designed around how shared parenting actually works — schedules,
-          handoffs, messages, expenses, and the records that follow.
-        </p>
-      </div>
-
-      <div class="feature-grid">
-        <div class="feature">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="18" rx="2"/>
-              <line x1="16" y1="2" x2="16" y2="6"/>
-              <line x1="8" y1="2" x2="8" y2="6"/>
-              <line x1="3" y1="10" x2="21" y2="10"/>
-            </svg>
-          </div>
-          <h3>Shared custody calendar</h3>
-          <p>Plan rotations, holidays, and overrides together. Every change is logged with a timestamp.</p>
-        </div>
-
-        <div class="feature feature--accent">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="12" y1="1" x2="12" y2="23"/>
-              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
-            </svg>
-          </div>
-          <h3>Expense tracking</h3>
-          <p>Submit, split, and pay back shared costs with attached receipts and a clean ledger.</p>
-        </div>
-
-        <div class="feature feature--warm">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-            </svg>
-          </div>
-          <h3>Secure messaging</h3>
-          <p>Stay on-topic with a chronological thread that won’t drift across apps.</p>
-        </div>
-
-        <div class="feature">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <polyline points="14 2 14 8 20 8"/>
-              <line x1="9" y1="13" x2="15" y2="13"/>
-              <line x1="9" y1="17" x2="15" y2="17"/>
-            </svg>
-          </div>
-          <h3>Court-ready documentation</h3>
-          <p>Generate organized PDFs of messages, schedules, expenses, and exchanges for your attorney.</p>
-        </div>
-
-        <div class="feature feature--accent">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/>
-              <circle cx="12" cy="10" r="3"/>
-            </svg>
-          </div>
-          <h3>Exchange check-ins</h3>
-          <p>Log handoffs with location, time, and notes — so you have a clear timeline of every transition.</p>
-        </div>
-
-        <div class="feature feature--warm">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="18" rx="2"/>
-              <line x1="3" y1="10" x2="21" y2="10"/>
-              <path d="M9 14l2 2 4-4"/>
-            </svg>
-          </div>
-          <h3>Event planning</h3>
-          <p>Schedule activities and reminders both households can see — fewer last-minute texts.</p>
-        </div>
-
-        <div class="feature">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
-              <circle cx="9" cy="7" r="4"/>
-              <path d="M22 11h-6"/>
-              <path d="M19 8v6"/>
-            </svg>
-          </div>
-          <h3>Co-parent invitations</h3>
-          <p>Securely invite your co-parent or attorney to a shared workspace by phone or email.</p>
-        </div>
-
-        <div class="feature feature--accent">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-          </div>
-          <h3>Legal export center</h3>
-          <p>Bundle a date range or topic into a single exportable file for review or filing.</p>
-        </div>
-
-        <div class="feature feature--warm">
-          <div class="feature__icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5l-8-3z"/>
-            </svg>
-          </div>
-          <h3>Attorney view</h3>
-          <p>A read-only workspace for the attorney you choose — they see records without taking ownership.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= WHY ================= -->
-  <section id="why" class="section">
-    <div class="container">
-      <div class="section__head">
-        <span class="eyebrow">Why ParentLedger</span>
-        <h2>Calmer co-parenting starts with clearer records.</h2>
-        <p>Reduce friction, document agreements, and give every conversation a reliable home.</p>
-      </div>
-
-      <div class="why">
-        <div class="why__list">
-          <div class="why__item">
-            <div class="why__num">1</div>
-            <div>
-              <h3>Reduce conflict</h3>
-              <p>Move ad-hoc texts and screenshots into one chronological thread that both parents can see and rely on.</p>
-            </div>
-          </div>
-          <div class="why__item">
-            <div class="why__num">2</div>
-            <div>
-              <h3>Keep parenting records organized</h3>
-              <p>Schedules, expenses, exchanges, and messages stay searchable instead of scattered across phones.</p>
-            </div>
-          </div>
-          <div class="why__item">
-            <div class="why__num">3</div>
-            <div>
-              <h3>Track agreements and exchanges</h3>
-              <p>Capture the “who, what, when” of every handoff and shared decision so nothing relies on memory.</p>
-            </div>
-          </div>
-          <div class="why__item">
-            <div class="why__num">4</div>
-            <div>
-              <h3>Maintain clear documentation</h3>
-              <p>Timestamped entries and attached files give you exportable documentation if you ever need to share it.</p>
-            </div>
-          </div>
-          <div class="why__item">
-            <div class="why__num">5</div>
-            <div>
-              <h3>Give parents and attorneys organized records</h3>
-              <p>Invite your attorney to a read-only view — they get clean records without you having to assemble them.</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="why__visual">
-          <div class="mockup">
-            <div class="mockup__screen">
-              <div class="mockup__topbar">
-                <span>Recent</span>
-                <span class="mockup__hello">Family workspace</span>
-              </div>
-              <div class="mockup__cards">
-                <div class="mockup__card">
-                  <div class="mockup__card-title">
-                    Schedule change accepted
-                    <span class="mockup__pill">Logged</span>
-                  </div>
-                  <div class="mockup__card-meta">Sat · Mom &rarr; Dad swap, both confirmed</div>
-                </div>
-                <div class="mockup__card">
-                  <div class="mockup__card-title">
-                    School form signed
-                    <span class="mockup__pill mockup__pill--blue">PDF</span>
-                  </div>
-                  <div class="mockup__card-meta">Field-trip permission · uploaded by Dad</div>
-                </div>
-                <div class="mockup__card">
-                  <div class="mockup__card-title">
-                    Reimbursement settled
-                    <span class="mockup__pill mockup__pill--warm">Paid</span>
-                  </div>
-                  <div class="mockup__card-meta">$48 copay · split 50/50</div>
-                </div>
-                <div class="mockup__card">
-                  <div class="mockup__card-title">
-                    Counsel invited
-                    <span class="mockup__pill">Read-only</span>
-                  </div>
-                  <div class="mockup__card-meta">Attorney access for review</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= PRICING ================= -->
-  <section id="pricing" class="section section--muted">
-    <div class="container">
-      <div class="section__head">
-        <span class="eyebrow eyebrow--accent">Pricing</span>
-        <h2>Simple plans for parents, free for attorneys.</h2>
-        <p>Start with a plan that fits your household. Cancel anytime through your app store.</p>
-      </div>
-
-      <div class="pricing">
-        <div class="plan">
-          <div class="plan__name">Monthly</div>
-          <div class="plan__price">
-            <span class="amount">$9.99</span>
-            <span class="unit">/month</span>
-          </div>
-          <p class="plan__hint">Billed monthly. Cancel anytime.</p>
-          <ul class="plan__features">
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Shared custody calendar
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Expense tracking with receipts
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Secure messaging &amp; check-ins
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Court-ready exports
-            </li>
+          <ul class="hero__trust-row">
+            <li data-i18n="trustCourt">Court-ready records</li>
+            <li data-i18n="trustSync">Secure cloud sync</li>
+            <li data-i18n="trustAttorneys">Free for attorneys</li>
           </ul>
-          <a class="btn btn--ghost plan__cta" href="#beta">Join Beta</a>
         </div>
 
-        <div class="plan plan--featured">
-          <div class="plan__name">Annual</div>
-          <div class="plan__price">
-            <span class="amount">$79.99</span>
-            <span class="unit">/year</span>
+        <div class="hero__visual reveal" aria-hidden="true">
+          <div class="hero-stage">
+            <div class="float-card float-card--expense">
+              <span class="float-card__label">Expense</span>
+              <strong>Pediatrician copay</strong>
+              <span class="float-card__meta">$48 · receipt attached</span>
+            </div>
+            <div class="float-card float-card--schedule">
+              <span class="float-card__label">Custody</span>
+              <strong>Mom · Dad rotation</strong>
+              <span class="float-card__meta">This week synced</span>
+            </div>
+            <div class="float-card float-card--message">
+              <span class="float-card__label">Message</span>
+              <strong>Pickup confirmed</strong>
+              <span class="float-card__meta">Secure · timestamped</span>
+            </div>
+            <div class="float-card float-card--checkin">
+              <span class="float-card__label">Exchange</span>
+              <strong>Check-in on time</strong>
+              <span class="float-card__meta">5:58 PM · Library lot</span>
+            </div>
+
+            <div class="mockup mockup--hero">
+              <div class="mockup__screen">
+                <div class="mockup__status">
+                  <span>9:41</span>
+                  <span>LTE</span>
+                </div>
+                <div class="mockup__topbar">
+                  <div>
+                    <div class="mockup__hello">Welcome back</div>
+                    <div class="mockup__section-label">This week</div>
+                  </div>
+                  <span class="mockup__avatar" aria-hidden="true">PL</span>
+                </div>
+                <div class="mockup__cards">
+                  <div class="mockup__card mockup__card--accent">
+                    <div class="mockup__card-head">
+                      <span class="mockup__card-icon mockup__card-icon--sky" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                      </span>
+                      <div class="mockup__card-body">
+                        <div class="mockup__card-title">
+                          Custody calendar
+                          <span class="mockup__pill">Synced</span>
+                        </div>
+                        <div class="mockup__card-meta">Mom · Dad rotation</div>
+                        <div class="mockup__week">
+                          <span class="is-mom">M</span>
+                          <span class="is-mom">T</span>
+                          <span class="is-dad">W</span>
+                          <span class="is-dad">T</span>
+                          <span class="is-mom">F</span>
+                          <span class="is-mom">S</span>
+                          <span class="is-dad">S</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mockup__card">
+                    <div class="mockup__card-head">
+                      <span class="mockup__card-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                      </span>
+                      <div class="mockup__card-body">
+                        <div class="mockup__card-title">
+                          Soccer practice — Liam
+                          <span class="mockup__pill mockup__pill--blue">4:30 PM</span>
+                        </div>
+                        <div class="mockup__card-meta">Riverside Field · pickup by Dad</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mockup__card mockup__card--warm">
+                    <div class="mockup__card-head">
+                      <span class="mockup__card-icon mockup__card-icon--amber" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                      </span>
+                      <div class="mockup__card-body">
+                        <div class="mockup__card-title">
+                          Pediatrician copay
+                          <span class="mockup__pill mockup__pill--warm">$48 pending</span>
+                        </div>
+                        <div class="mockup__card-meta">Submitted Tue · receipt attached</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mockup__card mockup__card--ok">
+                    <div class="mockup__card-head">
+                      <span class="mockup__card-icon mockup__card-icon--teal" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                      </span>
+                      <div class="mockup__card-body">
+                        <div class="mockup__card-title">
+                          Exchange check-in
+                          <span class="mockup__pill">On time</span>
+                        </div>
+                        <div class="mockup__card-meta">5:58 PM · Library parking lot</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mockup__tools" aria-hidden="true">
+                    <div class="mockup__tool">
+                      <span class="mockup__tool-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                      </span>
+                      <strong>Messages</strong>
+                      <span>2 unread</span>
+                    </div>
+                    <div class="mockup__tool">
+                      <span class="mockup__tool-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                      </span>
+                      <strong>Documents</strong>
+                      <span>Court PDF</span>
+                    </div>
+                    <div class="mockup__tool">
+                      <span class="mockup__tool-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/></svg>
+                      </span>
+                      <strong>Ask Ryno</strong>
+                      <span>AI assist</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-          <p class="plan__hint">Save vs. monthly · billed yearly.</p>
-          <ul class="plan__features">
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Everything in Monthly
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Priority support
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Full export history
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Attorney read-only invitations
-            </li>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= WHY PARENTLEDGER ================= -->
+    <section id="why" class="section section--muted" aria-labelledby="why-title">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="eyebrow eyebrow--accent" data-i18n="whyEyebrow">For co-parents</span>
+          <h2 id="why-title" data-i18n="whyTitle">Why Parents Choose ParentLedger</h2>
+          <p data-i18n="whyLead">One secure workspace for the records that matter—so you spend less time searching and more time parenting.</p>
+        </div>
+        <div class="feature-grid feature-grid--six">
+          <article class="feature reveal">
+            <div class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
+            </div>
+            <h3 data-i18n="f1Title">Court-Ready Documentation</h3>
+            <p data-i18n="f1Body">Every interaction stays organized and searchable.</p>
+          </article>
+          <article class="feature feature--accent reveal">
+            <div class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><path d="M11 8v6M8 11h6"/></svg>
+            </div>
+            <h3 data-i18n="f2Title">AI Organization</h3>
+            <p data-i18n="f2Body">Quickly locate conversations, receipts, and important events.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            </div>
+            <h3 data-i18n="f3Title">Expense Tracking</h3>
+            <p data-i18n="f3Body">Keep receipts and shared expenses together.</p>
+          </article>
+          <article class="feature feature--warm reveal">
+            <div class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </div>
+            <h3 data-i18n="f4Title">Secure Messaging</h3>
+            <p data-i18n="f4Body">Reduce confusion with organized communication.</p>
+          </article>
+          <article class="feature reveal">
+            <div class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </div>
+            <h3 data-i18n="f5Title">Custody Scheduling</h3>
+            <p data-i18n="f5Body">Manage recurring schedules, swaps, and holidays.</p>
+          </article>
+          <article class="feature feature--accent reveal">
+            <div class="feature__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            </div>
+            <h3 data-i18n="f6Title">Exchange Check-ins</h3>
+            <p data-i18n="f6Body">Document exchanges with timestamps and location.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ATTORNEYS ================= -->
+    <section id="attorneys" class="section attorney-band" aria-labelledby="attorney-title">
+      <div class="container attorney-band__grid">
+        <div class="attorney-band__copy reveal">
+          <span class="eyebrow" data-i18n="attyEyebrow">Family law counsel</span>
+          <h2 id="attorney-title" data-i18n="attyTitle">Built for Family Law Attorneys</h2>
+          <p class="attorney-band__lead" data-i18n="attyLead">
+            A free Attorney Workspace on any computer—so you can review linked client matters without chasing screenshots or rebuilding chronologies.
+          </p>
+          <ul class="attorney-band__list">
+            <li data-i18n="atty1">Attorney Workspace — browser-friendly matter review</li>
+            <li data-i18n="atty2">Read-only client access — parents control what you see</li>
+            <li data-i18n="atty3">Search conversations — find evidence fast</li>
+            <li data-i18n="atty4">AI case summaries — Ryno organizes documented records</li>
+            <li data-i18n="atty5">Court-ready PDF exports — timelines, messages, document index</li>
+            <li data-i18n="atty6">Faster case preparation — hours of prep compressed into minutes</li>
           </ul>
-          <a class="btn btn--primary plan__cta" href="#beta">Join Beta</a>
+          <a class="btn btn--primary btn--lg" href="/attorney" data-i18n="ctaExploreAtty">Explore Attorney Workspace</a>
         </div>
-
-        <div class="plan">
-          <div class="plan__name">Attorney Access</div>
-          <div class="plan__price">
-            <span class="amount">Free</span>
-          </div>
-          <p class="plan__hint">For counsel invited by a client.</p>
-          <ul class="plan__features">
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Read-only access to your client’s case
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Organized timeline view
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              Filtered exports for review
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-              No client billing on your end
-            </li>
-          </ul>
-          <a class="btn btn--ghost plan__cta" href="#beta">Request access</a>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= SECURITY ================= -->
-  <section id="security" class="section">
-    <div class="container">
-      <div class="section__head">
-        <span class="eyebrow">Security &amp; trust</span>
-        <h2>Built around what families want from a private workspace.</h2>
-        <p>Your records are yours. ParentLedger is designed to keep them organized and accessible only to people you invite.</p>
-      </div>
-
-      <div class="security">
-        <div class="security__item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5l-8-3z"/></svg>
-          <div>
-            <h3>Secure cloud sync</h3>
-            <p>Your data is synced over encrypted connections and stored on Google Cloud infrastructure (Firebase).</p>
-          </div>
-        </div>
-        <div class="security__item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <div>
-            <h3>Timestamped records</h3>
-            <p>Every entry — messages, schedule changes, expenses, exchanges — captures when it happened, not just what was said.</p>
-          </div>
-        </div>
-        <div class="security__item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <div>
-            <h3>Private account access</h3>
-            <p>Your case is visible only to the people you invite. Phone-number sign-in keeps each account tied to a real device.</p>
-          </div>
-        </div>
-        <div class="security__item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <div>
-            <h3>Exportable documentation</h3>
-            <p>Generate organized PDFs whenever you need them — for attorneys, mediators, or your own files.</p>
-          </div>
-        </div>
-        <div class="security__item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/><path d="M19 8v6"/></svg>
-          <div>
-            <h3>User-controlled sharing</h3>
-            <p>You decide who joins the workspace and what an attorney can see. Permissions are managed inside the app.</p>
-          </div>
-        </div>
-        <div class="security__item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-          <div>
-            <h3>Independent record</h3>
-            <p>Records stay in ParentLedger so they can’t be lost when phones change, threads delete, or apps update.</p>
+        <div class="attorney-band__panel reveal" aria-hidden="true">
+          <div class="counsel-panel">
+            <div class="counsel-panel__bar">
+              <span>Counsel workspace</span>
+              <span class="counsel-panel__pill">Free</span>
+            </div>
+            <div class="counsel-panel__body">
+              <div class="counsel-panel__side">
+                <div class="counsel-row is-active">Rivera matter</div>
+                <div class="counsel-row">Nguyen matter</div>
+                <div class="counsel-row">Patel matter</div>
+              </div>
+              <div class="counsel-panel__main">
+                <h3>Matter overview</h3>
+                <p>Timeline · Messages · Documents · Exports</p>
+                <div class="counsel-chip">AI case summary ready</div>
+                <div class="counsel-chip counsel-chip--soft">Court PDF · last 90 days</div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ================= DOWNLOAD / BETA ================= -->
-  <section id="beta" class="section section--soft">
-    <div class="container">
-      <div class="download">
-        <div>
-          <span class="eyebrow eyebrow--accent">Co-parent app</span>
-          <h2>Set up your account on your phone.</h2>
-          <p>
-            Co-parent accounts are created in the ParentLedger mobile app — not on
-            this website. Download the app, sign in with your phone number, and
-            finish setup there. After that, you can sign in on the web to view your records.
+    <!-- ================= HOW IT WORKS ================= -->
+    <section id="how" class="section" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="eyebrow eyebrow--accent" data-i18n="howEyebrow">Simple by design</span>
+          <h2 id="how-title" data-i18n="howTitle">How it works</h2>
+          <p data-i18n="howLead">Three steps from chaos to a clear family record.</p>
+        </div>
+        <ol class="steps">
+          <li class="steps__item reveal">
+            <span class="steps__num">1</span>
+            <h3 data-i18n="how1Title">Invite your co-parent.</h3>
+            <p data-i18n="how1Body">Connect your household in a shared, private matter.</p>
+          </li>
+          <li class="steps__item reveal">
+            <span class="steps__num">2</span>
+            <h3 data-i18n="how2Title">Manage communication, schedules, expenses, and documents.</h3>
+            <p data-i18n="how2Body">Everything stays timestamped and in one place.</p>
+          </li>
+          <li class="steps__item reveal">
+            <span class="steps__num">3</span>
+            <h3 data-i18n="how3Title">Generate organized records whenever needed.</h3>
+            <p data-i18n="how3Body">Export court-ready PDFs for yourself or your attorney.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ================= COMPARISON ================= -->
+    <section id="compare" class="section section--muted" aria-labelledby="compare-title">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="eyebrow" data-i18n="compareEyebrow">Clarity matters</span>
+          <h2 id="compare-title" data-i18n="compareTitle">Why ParentLedger Stands Apart</h2>
+          <p data-i18n="compareLead">Built for documentation quality—not just chat and calendars.</p>
+        </div>
+        <div class="compare reveal" role="region" aria-label="Feature comparison">
+          <table class="compare__table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="colCapability">Capability</th>
+                <th scope="col" data-i18n="colPl">ParentLedger</th>
+                <th scope="col" data-i18n="colTypical">Typical Co-parenting Apps</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row" data-i18n="rowAi">AI Search</th><td><span class="yes" data-i18n="yesIncluded">Included</span></td><td><span class="no" data-i18n="noLimited">Limited / none</span></td></tr>
+              <tr><th scope="row" data-i18n="rowAtty">Attorney Workspace</th><td><span class="yes" data-i18n="yesFreeCounsel">Free for counsel</span></td><td><span class="no" data-i18n="noRare">Rare</span></td></tr>
+              <tr><th scope="row" data-i18n="rowPdf">Court-ready PDFs</th><td><span class="yes" data-i18n="yesExports">Professional exports</span></td><td><span class="no" data-i18n="noBasic">Basic or manual</span></td></tr>
+              <tr><th scope="row" data-i18n="rowExchange">Exchange Check-ins</th><td><span class="yes" data-i18n="yesTimeLoc">Time + location</span></td><td><span class="no" data-i18n="noMissing">Often missing</span></td></tr>
+              <tr><th scope="row" data-i18n="rowExpense">Expense Receipts</th><td><span class="yes" data-i18n="yesAttached">Attached &amp; tracked</span></td><td><span class="no" data-i18n="noScattered">Scattered</span></td></tr>
+              <tr><th scope="row" data-i18n="rowTimeline">Timeline Organization</th><td><span class="yes" data-i18n="yesLedger">Unified ledger</span></td><td><span class="no" data-i18n="noFragmented">Fragmented</span></td></tr>
+              <tr><th scope="row" data-i18n="rowDocs">Document Storage</th><td><span class="yes" data-i18n="yesLibrary">Case library</span></td><td><span class="no" data-i18n="noInconsistent">Inconsistent</span></td></tr>
+              <tr><th scope="row" data-i18n="rowUi">Modern Interface</th><td><span class="yes" data-i18n="yesMobileWeb">Mobile + web</span></td><td><span class="no" data-i18n="noVaries">Varies widely</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TRUST ================= -->
+    <section id="security" class="section" aria-labelledby="trust-title">
+      <div class="container">
+        <div class="section__head reveal">
+          <span class="eyebrow eyebrow--accent" data-i18n="trustEyebrow">Privacy</span>
+          <h2 id="trust-title" data-i18n="trustTitle">Built with Privacy in Mind</h2>
+          <p data-i18n="trustLead">Your family information stays protected with modern security practices.</p>
+        </div>
+        <div class="trust-grid">
+          <article class="trust-card reveal">
+            <div class="trust-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <h3 data-i18n="t1Title">Encrypted Data</h3>
+            <p data-i18n="t1Body">Protected in transit with industry-standard encryption.</p>
+          </article>
+          <article class="trust-card reveal">
+            <div class="trust-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+            </div>
+            <h3 data-i18n="t2Title">Secure Cloud Storage</h3>
+            <p data-i18n="t2Body">Records sync securely so nothing lives only on one phone.</p>
+          </article>
+          <article class="trust-card reveal">
+            <div class="trust-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </div>
+            <h3 data-i18n="t3Title">Private Accounts</h3>
+            <p data-i18n="t3Body">You control who joins your matter—including counsel.</p>
+          </article>
+          <article class="trust-card reveal">
+            <div class="trust-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            </div>
+            <h3 data-i18n="t4Title">iPhone &amp; Android</h3>
+            <p data-i18n="t4Body">Available where parents already are—plus web for attorneys.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= FAQ ================= -->
+    <section id="faq" class="section section--muted" aria-labelledby="faq-title">
+      <div class="container container--narrow">
+        <div class="section__head reveal">
+          <span class="eyebrow" data-i18n="faqEyebrow">Questions</span>
+          <h2 id="faq-title" data-i18n="faqTitle">Frequently asked questions</h2>
+          <p data-i18n="faqLead">Straight answers for parents and counsel.</p>
+        </div>
+        <div class="faq" data-faq>
+          <details class="faq__item reveal">
+            <summary data-i18n="faq1Q">How does ParentLedger help before court?</summary>
+            <p data-i18n="faq1A">It keeps messages, schedules, expenses, documents, and exchanges organized with timestamps so you can export clear, court-ready records when needed.</p>
+          </details>
+          <details class="faq__item reveal">
+            <summary data-i18n="faq2Q">Can attorneys access my information?</summary>
+            <p data-i18n="faq2A">Only if you invite them. Linked attorneys get read-only access to the matter you authorize through the free Attorney Workspace.</p>
+          </details>
+          <details class="faq__item reveal">
+            <summary data-i18n="faq3Q">Does my co-parent need the app?</summary>
+            <p data-i18n="faq3A">For the best experience, both parents should use ParentLedger so schedules, expenses, and messages stay in one shared record. You can still organize your side while inviting them.</p>
+          </details>
+          <details class="faq__item reveal">
+            <summary data-i18n="faq4Q">Can I export records?</summary>
+            <p data-i18n="faq4A">Yes. Export organized PDFs of timelines, messages, expenses, and document indexes for your attorney or personal records.</p>
+          </details>
+          <details class="faq__item reveal">
+            <summary data-i18n="faq5Q">Is there a free trial?</summary>
+            <p data-i18n="faq5A">Yes. Parents can start with a free month in the app. Attorney Workspace access is free for family law counsel.</p>
+          </details>
+          <details class="faq__item reveal">
+            <summary data-i18n="faq6Q">How secure is my data?</summary>
+            <p data-i18n="faq6A">ParentLedger uses modern security practices including encrypted transit, secure cloud storage, and private accounts. You control who is invited to your matter.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DOWNLOAD / FINAL CTA ================= -->
+    <section id="download" class="section final-cta" aria-labelledby="final-title">
+      <div class="container">
+        <div class="final-cta__card reveal">
+          <h2 id="final-title" data-i18n="finalTitle">Stay Organized. Reduce Conflict. Be Prepared.</h2>
+          <p data-i18n="finalLead">
+            Start your free month in the ParentLedger app—or open the free Attorney Workspace on any computer.
+          </p>
+          <div class="final-cta__actions">
+            <a class="btn btn--primary btn--lg" href="https://play.google.com/store/apps/details?id=com.parentledger.app" target="_blank" rel="noopener noreferrer" data-i18n="ctaStartFree">Start Your Free Month</a>
+            <a class="btn btn--ghost btn--lg" href="/attorney" data-i18n="ctaAttorney">Attorney Workspace</a>
+          </div>
+          <div class="hero__stores final-cta__stores">
+            <a class="store-badge" href="https://apps.apple.com/us/search?term=ParentLedger" target="_blank" rel="noopener noreferrer">
+              <img class="store-badge__img store-badge__img--apple" src="/images/store/app-store-badge-white.svg" alt="Download on the App Store" width="120" height="40" loading="lazy" decoding="async">
+            </a>
+            <a class="store-badge" href="https://play.google.com/store/apps/details?id=com.parentledger.app" target="_blank" rel="noopener noreferrer">
+              <img class="store-badge__img store-badge__img--google" src="/images/store/google-play-badge.png" alt="Get it on Google Play" width="135" height="40" loading="lazy" decoding="async">
+            </a>
+          </div>
+          <p class="final-cta__note" data-i18n="finalNote">
+            ParentLedger is a software tool. It does not provide legal advice, legal representation, or guarantees about court outcomes.
           </p>
         </div>
-        <div>
-          <a
-            class="btn btn--accent btn--lg btn--block"
-            href="mailto:support@parentledger.org?subject=ParentLedger%20Beta%20access&body=Hi%20ParentLedger%20team%2C%0A%0AI%E2%80%99d%20like%20to%20join%20the%20beta.%20My%20role%20(parent%20or%20attorney)%2C%20device%20(iOS%20or%20Android)%2C%20and%20phone%20country%20are%20listed%20below.%0A%0AThanks%21"
-          >
-            Join Beta
-          </a>
-          <div class="download__buttons">
-            <a class="store-badge" href="https://apps.apple.com/us/search?term=ParentLedger" target="_blank" rel="noopener noreferrer" aria-label="Download on the App Store">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M16.365 12.435c0-2.55 2.085-3.78 2.18-3.84-1.19-1.74-3.045-1.98-3.705-2.01-1.575-.16-3.075.93-3.87.93-.81 0-2.04-.91-3.36-.885-1.725.025-3.315 1.005-4.2 2.55-1.79 3.105-.46 7.71 1.29 10.245.855 1.245 1.875 2.64 3.21 2.595 1.29-.05 1.78-.84 3.345-.84 1.555 0 2.005.84 3.36.81 1.39-.025 2.27-1.27 3.115-2.52.99-1.435 1.395-2.835 1.42-2.91-.03-.015-2.725-1.045-2.755-4.155zM13.69 4.86c.71-.86 1.19-2.055 1.06-3.245-1.02.04-2.255.68-2.985 1.535-.65.755-1.225 1.965-1.07 3.135 1.13.085 2.285-.575 2.995-1.425z"/>
-              </svg>
-              <span>
-                <small>Download on the</small>
-                <strong>App Store</strong>
-              </span>
-            </a>
-            <a class="store-badge" href="https://play.google.com/store/apps/details?id=com.parentledger.app" target="_blank" rel="noopener noreferrer" aria-label="Get it on Google Play">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M3.6 1.7c-.39.42-.6.97-.6 1.55v17.5c0 .59.21 1.13.6 1.55l11.13-11.3L3.6 1.7zm12.93 11.78L19.5 17.4c1.37-.78 1.37-2.78 0-3.55l-2.97-1.69-2.4 2.45 2.4 2.86zM4.7 22.3l11.13-11.3 2.4 2.45-12.7 7.21c-.51.29-1.16.18-1.83-.36zm0-20.6c.67-.54 1.32-.65 1.83-.36l12.7 7.2-2.4 2.46L4.7 1.7z"/>
-              </svg>
-              <span>
-                <small>Get it on</small>
-                <strong>Google Play</strong>
-              </span>
-            </a>
-          </div>
-        </div>
       </div>
-    </div>
-  </section>
+    </section>
+  </main>
 
-  <!-- ================= CONTACT ================= -->
-  <section id="contact" class="section">
-    <div class="container">
-      <div class="contact-card">
-        <span class="eyebrow">Contact</span>
-        <h2>Talk to a real person on the ParentLedger team.</h2>
-        <p>
-          Questions about beta access, attorney workspaces, billing, or your
-          data? Email us — we respond directly.
-        </p>
-        <a class="contact-email" href="mailto:support@parentledger.org">
-          support@parentledger.org
-        </a>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= FOOTER ================= -->
   <footer class="footer">
     <div class="container">
       <div class="footer__grid">
         <div>
           <a class="footer__brand" href="/landing">
-            <span class="nav__brand-mark" aria-hidden="true">PL</span>
+            <img class="nav__brand-mark" src="/brand-icon.png?v=20260720c" width="40" height="40" alt="ParentLedger app icon" />
             ParentLedger
           </a>
-          <p>
-            Co-parenting records, schedules, expenses, and communication in one
-            secure place.
+          <p data-i18n="footerTagline">
+            Co-parenting records, schedules, expenses, and communication in one secure place.
           </p>
-          <p>
+          <p data-i18n="footerDisclaimer">
             ParentLedger is a software tool. It does not provide legal advice,
             legal representation, or guarantees about court outcomes.
           </p>
         </div>
         <div>
-          <h4>Product</h4>
+          <h4 data-i18n="footerProduct">Product</h4>
           <ul>
-            <li><a href="/#features">Features</a></li>
-            <li><a href="/#why">Why ParentLedger</a></li>
-            <li><a href="/#pricing">Pricing</a></li>
-            <li><a href="/#security">Security</a></li>
-            <li><a href="/#beta">Join Beta</a></li>
+            <li><a href="#why" data-i18n="navWhy">Why ParentLedger</a></li>
+            <li><a href="#attorneys" data-i18n="navAttorneys">For attorneys</a></li>
+            <li><a href="#how" data-i18n="navHow">How it works</a></li>
+            <li><a href="#compare" data-i18n="navCompare">Compare</a></li>
+            <li><a href="#download" data-i18n="footerGetApp">Get the app</a></li>
+            <li><a href="/attorney" data-i18n="ctaAttorney">Attorney Workspace</a></li>
           </ul>
         </div>
         <div>
-          <h4>Resources</h4>
+          <h4 data-i18n="footerResources">Resources</h4>
           <ul>
-            <li><a href="/legal/terms">Terms of Service</a></li>
-            <li><a href="/legal/privacy">Privacy Policy</a></li>
-            <li><a href="/delete-account.html">Delete account</a></li>
-            <li><a href="mailto:support@parentledger.org">Contact support</a></li>
+            <li><a href="/legal/terms" data-i18n="footerTerms">Terms of Service</a></li>
+            <li><a href="/legal/privacy" data-i18n="footerPrivacy">Privacy Policy</a></li>
+            <li><a href="/delete-account.html" data-i18n="footerDelete">Delete account</a></li>
+            <li><a href="mailto:support@parentledger.org" data-i18n="footerSupport">Contact support</a></li>
           </ul>
         </div>
       </div>
@@ -687,6 +651,7 @@
     </div>
   </footer>
 
+  <script src="/i18n/site-strings.js" defer></script>
   <script src="/main.js" defer></script>
 </body>
 </html>

@@ -161,6 +161,25 @@ a { color: var(--admin-accent); }
   font-size: 1rem;
 }
 
+.login-form .btn--primary {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.login-alt {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--admin-border);
+  color: var(--admin-dim);
+  font-size: 0.85rem;
+}
+
+.login-alt summary {
+  cursor: pointer;
+  margin-bottom: 12px;
+  color: var(--admin-text);
+}
+
 label {
   display: block;
   font-size: 0.82rem;
@@ -274,6 +293,13 @@ textarea { min-height: 72px; resize: vertical; }
 .status--premium { background: rgba(62, 207, 142, 0.15); color: #9ef0c8; }
 .status--free { background: rgba(154, 168, 192, 0.15); color: #c5d0e2; }
 .status--attorney { background: rgba(79, 124, 255, 0.15); color: #b8ccff; }
+.status--danger { background: rgba(255, 99, 99, 0.18); color: #ffb4b4; }
+
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
 
 .alert {
   padding: 12px 14px;

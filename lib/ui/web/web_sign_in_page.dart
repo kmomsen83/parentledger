@@ -1,14 +1,14 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_router.dart';
-import 'web_coparent_app_cta.dart';
+import '../../design/pl_brand_mark.dart';
 import 'web_email_auth_panel.dart';
 import 'web_landing_gate.dart';
 import 'web_login_panel.dart';
 
-/// Browser-friendly sign-in: counsel-focused copy + phone or email auth,
-/// plus self-serve attorney registration.
+/// Browser counsel portal sign-in — attorney-only when on `/attorney`.
 class WebSignInPage extends StatelessWidget {
   const WebSignInPage({super.key});
 
@@ -31,17 +31,22 @@ class _WebSignInLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final attorneyPortal = webAttorneyPortalRequested();
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
     return Scaffold(
       backgroundColor: const Color(0xfff8fafc),
-      body: wide ? const _WideSignIn() : const _NarrowSignIn(),
+      body: wide
+          ? _WideSignIn(attorneyPortal: attorneyPortal)
+          : _NarrowSignIn(attorneyPortal: attorneyPortal),
     );
   }
 }
 
 class _WideSignIn extends StatelessWidget {
-  const _WideSignIn();
+  const _WideSignIn({required this.attorneyPortal});
+
+  final bool attorneyPortal;
 
   @override
   Widget build(BuildContext context) {
@@ -51,11 +56,13 @@ class _WideSignIn extends StatelessWidget {
           child: Container(
             color: const Color(0xff0f172a),
             padding: const EdgeInsets.all(48),
-            child: const Column(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
+                const PLBrandMark(size: 56, radius: 14),
+                const SizedBox(height: 24),
+                const Text(
                   'ParentLedger Counsel',
                   style: TextStyle(
                     color: Colors.white,
@@ -64,38 +71,60 @@ class _WideSignIn extends StatelessWidget {
                     height: 1.15,
                   ),
                 ),
-                SizedBox(height: 16),
+                const SizedBox(height: 16),
                 Text(
-                  'Review client schedules, messages, expenses, and exports '
-                  'from any computer — the same secure account as the mobile app.',
-                  style: TextStyle(
+                  attorneyPortal
+                      ? 'Sign in to your free attorney workspace. Review linked '
+                          'client matters, evidence, hearing prep with Ryno, and '
+                          'court-ready exports from any computer.'
+                      : 'Review client schedules, messages, expenses, and exports '
+                          'from any computer — the same secure account as the mobile app.',
+                  style: const TextStyle(
                     color: Color(0xff94a3b8),
                     fontSize: 17,
                     height: 1.5,
                   ),
                 ),
-                SizedBox(height: 28),
-                _Bullet('Free counsel workspace for attorneys'),
-                _Bullet('Sign in with email and password, or phone'),
-                _Bullet('Court-ready, date-filtered PDF exports'),
-                _Bullet('Read-only access to linked client matters'),
-                SizedBox(height: 24),
-                Text(
-                  'Co-parents',
-                  style: TextStyle(
-                    color: Color(0xff94a3b8),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.1,
+                const SizedBox(height: 28),
+                const _Bullet('Free counsel workspace for attorneys'),
+                const _Bullet('Email & password or phone sign-in'),
+                const _Bullet('Ryno hearing prep, evidence search, and exports'),
+                const _Bullet('Read-only access to linked client matters'),
+                if (attorneyPortal) ...[
+                  const SizedBox(height: 28),
+                  const Text(
+                    'Co-parents',
+                    style: TextStyle(
+                      color: Color(0xff94a3b8),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                    ),
                   ),
-                ),
-                SizedBox(height: 8),
-                Text(
-                  'Download the ParentLedger app on your phone to create your account. '
-                  'After setup, you can sign in here with the same phone number to '
-                  'view your records in a browser.',
-                  style: TextStyle(color: Color(0xff64748b), fontSize: 14, height: 1.5),
-                ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'This page is for attorneys only. Co-parents create accounts '
+                    'in the ParentLedger mobile app — not here.',
+                    style: TextStyle(
+                      color: Color(0xff64748b),
+                      fontSize: 14,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: () async {
+                      final uri = Uri.parse('https://parentledger.org/landing');
+                      if (await canLaunchUrl(uri)) {
+                        await launchUrl(uri, webOnlyWindowName: '_self');
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xff94a3b8),
+                    ),
+                    child: const Text('← Back to ParentLedger.org'),
+                  ),
+                ],
               ],
             ),
           ),
@@ -106,7 +135,7 @@ class _WideSignIn extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: const _AuthCard(),
+                child: _AuthCard(attorneyPortal: attorneyPortal),
               ),
             ),
           ),
@@ -117,7 +146,9 @@ class _WideSignIn extends StatelessWidget {
 }
 
 class _NarrowSignIn extends StatelessWidget {
-  const _NarrowSignIn();
+  const _NarrowSignIn({required this.attorneyPortal});
+
+  final bool attorneyPortal;
 
   @override
   Widget build(BuildContext context) {
@@ -126,26 +157,43 @@ class _NarrowSignIn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: PLBrandMark(size: 40),
+          ),
+          const SizedBox(height: 20),
           const Text(
-            'ParentLedger',
+            'ParentLedger Counsel',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 28,
+              fontSize: 26,
               fontWeight: FontWeight.w800,
               color: Color(0xff0f172a),
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Attorney sign-in · Returning co-parent sign-in',
+          Text(
+            attorneyPortal
+                ? 'Attorney sign-in only'
+                : 'Attorney sign-in',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Color(0xff64748b)),
+            style: const TextStyle(color: Color(0xff64748b)),
           ),
-          const SizedBox(height: 20),
-          const WebCoparentAppCta(compact: true),
           const SizedBox(height: 24),
-          const _AuthCard(),
+          _AuthCard(attorneyPortal: attorneyPortal),
+          if (attorneyPortal) ...[
+            const SizedBox(height: 16),
+            TextButton(
+              onPressed: () async {
+                final uri = Uri.parse('https://parentledger.org/landing');
+                if (await canLaunchUrl(uri)) {
+                  await launchUrl(uri, webOnlyWindowName: '_self');
+                }
+              },
+              child: const Text('Co-parent? Go to ParentLedger.org'),
+            ),
+          ],
         ],
       ),
     );
@@ -154,30 +202,36 @@ class _NarrowSignIn extends StatelessWidget {
 
 enum _AuthMode { signIn, registerAttorney }
 
-enum _SignInMethod { phone, email }
+enum _SignInMethod { email, phone }
 
 class _AuthCard extends StatefulWidget {
-  const _AuthCard();
+  const _AuthCard({required this.attorneyPortal});
+
+  final bool attorneyPortal;
 
   @override
   State<_AuthCard> createState() => _AuthCardState();
 }
 
 class _AuthCardState extends State<_AuthCard> {
-  _AuthMode _mode = _AuthMode.signIn;
-  _SignInMethod _method = _SignInMethod.phone;
+  late _AuthMode _mode;
+  late _SignInMethod _method;
 
   @override
   void initState() {
     super.initState();
-    if (webAttorneyRegisterRequested()) {
-      _mode = _AuthMode.registerAttorney;
-    }
+    final register = webAttorneyRegisterRequested();
+    _mode = register ? _AuthMode.registerAttorney : _AuthMode.signIn;
+    // Attorney portal defaults to email (counsel accounts). Phone is secondary.
+    _method = widget.attorneyPortal
+        ? _SignInMethod.email
+        : _SignInMethod.phone;
   }
 
   @override
   Widget build(BuildContext context) {
     final isRegister = _mode == _AuthMode.registerAttorney;
+    final attorneyOnly = widget.attorneyPortal;
 
     return Card(
       elevation: 0,
@@ -192,7 +246,11 @@ class _AuthCardState extends State<_AuthCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              isRegister ? 'Create your counsel account' : 'Sign in',
+              isRegister
+                  ? 'Create your counsel account'
+                  : attorneyOnly
+                      ? 'Attorney sign in'
+                      : 'Sign in',
               style: const TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
@@ -203,12 +261,10 @@ class _AuthCardState extends State<_AuthCard> {
             Text(
               isRegister
                   ? 'For attorneys and legal professionals. Register with your '
-                      'work email — no credit card required.'
-                  : _method == _SignInMethod.phone
-                      ? 'Attorneys and co-parents who already set up in the app: '
-                          'sign in with your phone number. New co-parents must '
-                          'download the app first.'
-                      : 'Use the email and password from your counsel account.',
+                      'work email — free, no credit card required.'
+                  : _method == _SignInMethod.email
+                      ? 'Use the work email and password for your counsel account.'
+                      : 'Attorneys who registered with a phone number can verify by SMS.',
               style: const TextStyle(color: Color(0xff64748b), height: 1.4),
             ),
             const SizedBox(height: 20),
@@ -216,30 +272,28 @@ class _AuthCardState extends State<_AuthCard> {
               _MethodToggle(
                 method: _method,
                 onChanged: (m) => setState(() => _method = m),
+                emailFirst: attorneyOnly,
               ),
               const SizedBox(height: 20),
-              if (_method == _SignInMethod.phone)
-                const WebLoginPanel()
+              if (_method == _SignInMethod.email)
+                const WebEmailLoginPanel(attorneyOnlyCopy: true)
               else
-                const WebEmailLoginPanel(),
+                const WebLoginPanel(),
             ] else
               const WebAttorneyRegisterPanel(),
-            if (!isRegister) ...[
-              const SizedBox(height: 16),
-              const WebCoparentAppCta(compact: true),
-            ],
             const SizedBox(height: 16),
             const Divider(height: 1, color: Color(0xffe2e8f0)),
             const SizedBox(height: 12),
             TextButton(
               onPressed: () => setState(() {
-                _mode = isRegister ? _AuthMode.signIn : _AuthMode.registerAttorney;
+                _mode =
+                    isRegister ? _AuthMode.signIn : _AuthMode.registerAttorney;
                 if (!isRegister) _method = _SignInMethod.email;
               }),
               child: Text(
                 isRegister
-                    ? 'Already have an account? Sign in'
-                    : 'Attorney? Create a free counsel account',
+                    ? 'Already have a counsel account? Sign in'
+                    : 'New attorney? Create a free counsel account',
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
@@ -251,10 +305,15 @@ class _AuthCardState extends State<_AuthCard> {
 }
 
 class _MethodToggle extends StatelessWidget {
-  const _MethodToggle({required this.method, required this.onChanged});
+  const _MethodToggle({
+    required this.method,
+    required this.onChanged,
+    this.emailFirst = true,
+  });
 
   final _SignInMethod method;
   final ValueChanged<_SignInMethod> onChanged;
+  final bool emailFirst;
 
   @override
   Widget build(BuildContext context) {
@@ -310,6 +369,9 @@ class _MethodToggle extends StatelessWidget {
       );
     }
 
+    final email = seg('Email', Icons.alternate_email_rounded, _SignInMethod.email);
+    final phone = seg('Phone', Icons.smartphone_rounded, _SignInMethod.phone);
+
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -317,10 +379,7 @@ class _MethodToggle extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
-        children: [
-          seg('Phone', Icons.smartphone_rounded, _SignInMethod.phone),
-          seg('Email', Icons.alternate_email_rounded, _SignInMethod.email),
-        ],
+        children: emailFirst ? [email, phone] : [phone, email],
       ),
     );
   }

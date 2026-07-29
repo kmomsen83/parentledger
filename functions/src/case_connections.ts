@@ -248,6 +248,7 @@ export async function connectCoParentToCase(
         parentType: coData["parentType"] ?? "dad",
         accessLevel: coData["accessLevel"] ?? "free",
         subscriptionTier: coData["subscriptionTier"] ?? "free",
+        joinedViaCoparentInvite: true,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'client_case_screen.dart';
+import 'counsel_light_theme.dart';
 
 /// Opens [ClientCaseScreen] for a linked matter (backward-compatible name).
 class ClientWorkspaceScreen extends StatelessWidget {
@@ -17,10 +18,12 @@ class ClientWorkspaceScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClientCaseScreen(
-      clientId: caseId,
-      clientName: parentNamesLabel,
-      caseStatusLabel: caseStatusLabel,
+    return CounselLightSurface(
+      child: ClientCaseScreen(
+        clientId: caseId,
+        clientName: parentNamesLabel,
+        caseStatusLabel: caseStatusLabel,
+      ),
     );
   }
 }

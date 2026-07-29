@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../models/case_event.dart';
 import 'ai_service.dart';
 import 'attorney_pdf_branding_service.dart';
+import 'case_court_caption_service.dart';
 import 'case_document_service.dart';
 import 'case_event_service.dart';
 import 'case_messaging_service.dart';
@@ -75,9 +76,9 @@ class AttorneyExportCaseReportPdfService {
     }
   }
 
-  static String _childNamesLine(Map<String, dynamic>? caseMap) {
+  static String _childNamesLineFromLegacy(Map<String, dynamic>? caseMap) {
     final raw = caseMap?['children'];
-    if (raw is! List) return 'Not specified on file';
+    if (raw is! List) return '';
     final names = <String>[];
     for (final item in raw) {
       if (item is Map) {
@@ -93,7 +94,26 @@ class AttorneyExportCaseReportPdfService {
         names.add(item.trim());
       }
     }
-    return names.isEmpty ? 'Not specified on file' : names.join(', ');
+    return names.join(', ');
+  }
+
+  static Future<String> _childNamesLine(String caseId, Map<String, dynamic>? caseMap) async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('cases')
+          .doc(caseId)
+          .collection('children')
+          .get();
+      final names = snap.docs
+          .map((d) => (d.data()['name'] ?? '').toString().trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      if (names.isNotEmpty) return names.join(', ');
+    } catch (_) {
+      // Fall through to legacy array.
+    }
+    final legacy = _childNamesLineFromLegacy(caseMap);
+    return legacy.isEmpty ? 'Not specified on file' : legacy;
   }
 
   static (String, String) _partyNames(
@@ -122,13 +142,14 @@ class AttorneyExportCaseReportPdfService {
     final db = FirebaseFirestore.instance;
     final caseSnap = await db.collection('cases').doc(caseId).get();
     final caseMap = caseSnap.data();
+    final caption = CaseCourtCaption.fromMap(caseMap);
     final memberIds =
         List<String>.from(caseMap?['memberIds'] ?? caseMap?['members'] ?? []);
 
     final actors = await TimelineActor.loadMany(memberIds);
     final (partyA, partyB) = _partyNames(memberIds, actors);
     final partiesLine = '$partyA and $partyB';
-    final childrenLine = _childNamesLine(caseMap);
+    final childrenLine = await _childNamesLine(caseId, caseMap);
     final rangeLabel =
         '${_dateFmt.format(config._startDay)} through ${_dateFmt.format(config._endDay)}';
     final generatedAt = DateTime.now();
@@ -274,7 +295,7 @@ class AttorneyExportCaseReportPdfService {
           partyB: partyB,
           childrenLine: childrenLine,
           rangeLabel: rangeLabel,
-          caseId: caseId,
+          caption: caption,
           generatedAt: generatedAt,
           brand: brand,
           sections: sections,
@@ -314,7 +335,7 @@ class AttorneyExportCaseReportPdfService {
             pw.Divider(thickness: 0.5, color: PdfColors.grey600),
           ],
         ),
-        footer: (ctx) => _buildFooter(ctx, caseId, generatedAt),
+        footer: (ctx) => _buildFooter(ctx, caption, generatedAt),
         build: (_) {
           final w = <pw.Widget>[];
           var si = 0;
@@ -396,7 +417,7 @@ class AttorneyExportCaseReportPdfService {
           numeral: certNumeral,
           partiesLine: partiesLine,
           rangeLabel: rangeLabel,
-          caseId: caseId,
+          caption: caption,
           generatedAt: generatedAt,
           brand: brand,
           counts: (
@@ -424,7 +445,7 @@ class AttorneyExportCaseReportPdfService {
     required String partyB,
     required String childrenLine,
     required String rangeLabel,
-    required String caseId,
+    required CaseCourtCaption caption,
     required DateTime generatedAt,
     required AttorneyPdfBrandData? brand,
     required List<(String, String)> sections,
@@ -524,7 +545,14 @@ class AttorneyExportCaseReportPdfService {
               pw.SizedBox(height: 10),
               kv('Minor child(ren)', childrenLine),
               kv('Reporting period', rangeLabel),
-              kv('System case reference', caseId),
+              if (caption.courtCaseNumber.trim().isNotEmpty)
+                kv('Court case no.', caption.courtCaseNumber.trim())
+              else
+                kv('Court case no.', 'Not set (add in Case OS)'),
+              if (caption.courtCaption.trim().isNotEmpty)
+                kv('Caption', caption.courtCaption.trim()),
+              if (caption.courtVenue.trim().isNotEmpty)
+                kv('Venue', caption.courtVenue.trim()),
               kv('Report generated', _dateTimeFmt.format(generatedAt.toLocal())),
             ],
           ),
@@ -615,17 +643,20 @@ class AttorneyExportCaseReportPdfService {
     required String numeral,
     required String partiesLine,
     required String rangeLabel,
-    required String caseId,
+    required CaseCourtCaption caption,
     required DateTime generatedAt,
     required AttorneyPdfBrandData? brand,
     required ({int timeline, int messages, int documents}) counts,
     required AttorneyExportCaseReportConfig included,
   }) {
+    final courtRef = caption.courtCaseNumber.trim().isNotEmpty
+        ? ' (Court case no. ${caption.courtCaseNumber.trim()})'
+        : '';
     final body = StringBuffer()
       ..write(
           'I hereby certify that this report was generated directly from the '
           'ParentLedger electronic record-keeping system for the matter of '
-          '$partiesLine (system case reference $caseId), covering the reporting '
+          '$partiesLine$courtRef, covering the reporting '
           'period of $rangeLabel. ')
       ..write(
           'The contents of this report were produced by automated export on '
@@ -719,9 +750,13 @@ class AttorneyExportCaseReportPdfService {
 
   static pw.Widget _buildFooter(
     pw.Context ctx,
-    String caseId,
+    CaseCourtCaption caption,
     DateTime generatedAt,
   ) {
+    final courtNo = caption.courtCaseNumber.trim();
+    final refLine = courtNo.isNotEmpty
+        ? 'Court case no. $courtNo · Generated ${_dateTimeFmt.format(generatedAt.toLocal())}'
+        : 'Generated ${_dateTimeFmt.format(generatedAt.toLocal())}';
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -736,7 +771,7 @@ class AttorneyExportCaseReportPdfService {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Text(
-                    'Case ref. $caseId · Generated ${_dateTimeFmt.format(generatedAt.toLocal())}',
+                    refLine,
                     style: const pw.TextStyle(
                         fontSize: 8, color: PdfColors.grey800),
                   ),

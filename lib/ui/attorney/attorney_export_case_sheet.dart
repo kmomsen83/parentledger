@@ -7,6 +7,7 @@ import '../../design/design.dart';
 import '../../providers/case_context.dart';
 import '../../services/attorney_export_case_report_pdf_service.dart';
 import '../../services/counsel_access_policy.dart';
+import '../pdf_preview_screen.dart';
 
 Future<void> showAttorneyExportCaseSheet(
   BuildContext context, {
@@ -193,15 +194,22 @@ class _AttorneyExportCaseSheetState extends State<AttorneyExportCaseSheet> {
               ),
               ListTile(
                 leading: Icon(Icons.visibility_rounded, color: PLDesign.primary),
-                title: const Text('Preview / print'),
+                title: const Text('View PDF'),
                 subtitle: Text(
-                  'Open print dialog (save as PDF on most devices)',
+                  'Review the report, then print or share',
                   style: PLDesign.caption.copyWith(color: PLDesign.textMuted),
                 ),
                 onTap: () async {
                   Navigator.of(ctx).pop();
-                  await Printing.layoutPdf(
-                    onLayout: (_) async => bytes,
+                  final host = widget.hostContext;
+                  if (!host.mounted) return;
+                  await Navigator.of(host).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PDFPreviewScreen(
+                        initialBytes: bytes,
+                        title: 'Case export',
+                      ),
+                    ),
                   );
                 },
               ),

@@ -93,7 +93,7 @@ children: [
 Icon(Icons.psychology, color: PLDesign.ai),
 SizedBox(width: 8),
 Text(
-"AI Compliance Forecast",
+"Ryno Compliance Forecast",
 style: PLDesign.sectionTitle,
 ),
 ],

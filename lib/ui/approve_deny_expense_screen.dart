@@ -44,23 +44,20 @@ class _ApproveDenyExpenseScreenState extends State<ApproveDenyExpenseScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      if (approved) {
-        await CaseExpenseService.setPaid(
-          caseId: caseId,
-          expenseId: widget.expenseId,
-          paid: true,
-        );
-      } else {
-        await CaseExpenseService.setStatus(
-          caseId: caseId,
-          expenseId: widget.expenseId,
-          status: 'denied',
-        );
-      }
+      // Never mark paid here — paid is Stripe-only. Approve = acknowledged/pending.
+      await CaseExpenseService.setStatus(
+        caseId: caseId,
+        expenseId: widget.expenseId,
+        status: approved ? 'pending' : 'denied',
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(approved ? 'Expense approved.' : 'Expense denied.'),
+          content: Text(
+            approved
+                ? 'Request acknowledged. Pay only through ParentLedger checkout when available.'
+                : 'Expense denied.',
+          ),
         ),
       );
       Navigator.pop(context, true);

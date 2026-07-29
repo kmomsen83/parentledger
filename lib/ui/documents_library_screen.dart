@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
@@ -12,9 +12,11 @@ import 'package:intl/intl.dart';
 import '../design/design.dart';
 import '../models/case_document_category.dart';
 import '../providers/case_context.dart';
+import '../services/attorney_case_access_service.dart';
 import '../services/case_document_service.dart';
+import '../services/case_switcher_service.dart';
 import '../services/counsel_access_policy.dart';
-import 'widgets/premium_upgrade_sheet.dart';
+import 'attorney/counsel_light_theme.dart';
 
 /// Shared case document library with attorney upload support.
 ///
@@ -40,27 +42,33 @@ class _DocumentsLibraryScreenState extends State<DocumentsLibraryScreen> {
   bool _uploading = false;
   Map<String, String> _nameCache = {};
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _gateFreeTierParent());
-  }
-
-  Future<void> _gateFreeTierParent() async {
-    if (!mounted) return;
-    final s = context.read<CaseContext>();
-    if (s.isAttorney || s.unlockedParentPremiumFeatures) return;
-    await showPremiumUpgradeSheet(
-      context,
-      feature: DashboardPremiumFeature.documentsLibrary,
-    );
-    if (mounted) Navigator.of(context).maybePop();
-  }
-
+  /// Matter for this library. Counsel never falls back to primary `users.caseId`
+  /// (stale / wrong client); only explicit prop or [CaseSwitcherService].
   String? _effectiveCaseId(BuildContext context) {
     final v = widget.caseId?.trim();
     if (v != null && v.isNotEmpty) return v;
-    return context.watch<CaseContext>().caseId;
+
+    final session = context.watch<CaseContext>();
+    if (session.isAttorney) {
+      final switched =
+          context.watch<CaseSwitcherService>().selectedCaseId?.trim();
+      if (switched != null && switched.isNotEmpty) return switched;
+      return null;
+    }
+    return session.caseId;
+  }
+
+  Future<String?> _clientMatterLabel(String caseId) async {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('cases').doc(caseId).get();
+      final d = snap.data();
+      if (d == null) return null;
+      for (final key in ['caseName', 'title', 'name', 'matterTitle']) {
+        final v = (d[key] ?? '').toString().trim();
+        if (v.isNotEmpty) return v;
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> _ensureNameCache(Iterable<String> uids) async {
@@ -74,89 +82,248 @@ class _DocumentsLibraryScreenState extends State<DocumentsLibraryScreen> {
     final titleCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
     try {
+      final session = context.read<CaseContext>();
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (session.isAttorney) {
+        if (uid == null || uid.isEmpty) return;
+        final linked = await AttorneyCaseAccessService.attorneyHasAccess(
+          attorneyUid: uid,
+          caseId: caseId,
+        );
+        if (!linked) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'You can only upload to a client matter you are linked to.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+
       final categoryHolder = <CaseDocumentCategory>[CaseDocumentCategory.evidence];
+      final matterLabel =
+          session.isAttorney ? await _clientMatterLabel(caseId) : null;
+      if (!context.mounted) return;
+      // Attorney portal is wrapped in [CounselLightSurface] (light navy text).
+      // A dark PLDesign dialog there made category labels/radios near-invisible.
+      final counselUi = session.isAttorney;
 
       final metaOk = await showDialog<bool>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            backgroundColor: PLDesign.surface,
-            title: Text('Upload document', style: PLDesign.sectionTitle),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DropdownButtonFormField<CaseDocumentCategory>(
-                    key: ValueKey<CaseDocumentCategory>(categoryHolder[0]),
-                    initialValue: categoryHolder[0],
-                    decoration: InputDecoration(
-                      labelText: 'Category',
-                      labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.75)),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: PLDesign.border),
-                      ),
-                    ),
-                    dropdownColor: PLDesign.card,
-                    items: CaseDocumentCategory.values
-                        .map(
-                          (c) => DropdownMenuItem(
-                            value: c,
-                            child: Text(c.label),
+        builder: (ctx) {
+          final dialogChild = StatefulBuilder(
+            builder: (ctx, setLocal) {
+              final selected = categoryHolder[0];
+              return AlertDialog(
+                backgroundColor:
+                    counselUi ? CounselPalette.surface : PLDesign.surface,
+                title: Text(
+                  'Upload document',
+                  style: counselUi
+                      ? CounselPalette.sectionTitle
+                      : PLDesign.sectionTitle,
+                ),
+                content: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 420,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (session.isAttorney) ...[
+                          Text(
+                            matterLabel != null && matterLabel.isNotEmpty
+                                ? 'Saves only to this client: $matterLabel'
+                                : 'Saves only to this linked client matter',
+                            style: CounselPalette.caption.copyWith(
+                              color: CounselPalette.accent,
+                              height: 1.35,
+                            ),
                           ),
-                        )
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => categoryHolder[0] = v);
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: titleCtrl,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      labelText: 'Title',
-                      hintText: 'e.g. Temporary custody order — Aug 2026',
-                      labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: PLDesign.border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: PLDesign.primary),
-                      ),
+                          const SizedBox(height: 14),
+                        ],
+                        Text(
+                          'Document type',
+                          style: counselUi
+                              ? CounselPalette.body.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                )
+                              : PLDesign.body.copyWith(
+                                  color: PLDesign.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                        ),
+                        const SizedBox(height: 6),
+                        RadioGroup<CaseDocumentCategory>(
+                          groupValue: selected,
+                          onChanged: (v) {
+                            if (v != null) {
+                              setLocal(() => categoryHolder[0] = v);
+                            }
+                          },
+                          child: Column(
+                            children: CaseDocumentCategory.values.map((c) {
+                              final isSelected = c == selected;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: RadioListTile<CaseDocumentCategory>(
+                                  value: c,
+                                  dense: true,
+                                  selected: isSelected,
+                                  activeColor: counselUi
+                                      ? CounselPalette.accent
+                                      : PLDesign.primary,
+                                  fillColor: WidgetStateProperty.resolveWith(
+                                    (states) {
+                                      if (states
+                                          .contains(WidgetState.selected)) {
+                                        return counselUi
+                                            ? CounselPalette.accent
+                                            : PLDesign.primary;
+                                      }
+                                      return counselUi
+                                          ? CounselPalette.muted
+                                          : PLDesign.textMuted;
+                                    },
+                                  ),
+                                  title: Text(
+                                    c.label,
+                                    style: TextStyle(
+                                      color: counselUi
+                                          ? CounselPalette.navy
+                                          : PLDesign.textPrimary,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    side: BorderSide(
+                                      color: isSelected
+                                          ? (counselUi
+                                              ? CounselPalette.accent
+                                              : PLDesign.primary)
+                                          : (counselUi
+                                              ? CounselPalette.border
+                                              : PLDesign.border),
+                                    ),
+                                  ),
+                                  tileColor: isSelected
+                                      ? (counselUi
+                                          ? const Color(0xffeff6ff)
+                                          : PLDesign.primary
+                                              .withValues(alpha: 0.12))
+                                      : (counselUi
+                                          ? CounselPalette.canvas
+                                          : PLDesign.card),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: titleCtrl,
+                          style: TextStyle(
+                            color: counselUi
+                                ? CounselPalette.navy
+                                : Colors.white,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Title',
+                            hintText:
+                                'e.g. Temporary custody order — Aug 2026',
+                            labelStyle: counselUi
+                                ? null
+                                : TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                  ),
+                            hintStyle: counselUi
+                                ? null
+                                : TextStyle(
+                                    color:
+                                        Colors.white.withValues(alpha: 0.35),
+                                  ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(
+                                color: counselUi
+                                    ? CounselPalette.border
+                                    : PLDesign.border,
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(
+                                color: counselUi
+                                    ? CounselPalette.accent
+                                    : PLDesign.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: notesCtrl,
+                          maxLines: 3,
+                          style: TextStyle(
+                            color: counselUi
+                                ? CounselPalette.navy
+                                : Colors.white,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Notes (optional)',
+                            alignLabelWithHint: true,
+                            labelStyle: counselUi
+                                ? null
+                                : TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                  ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(
+                                color: counselUi
+                                    ? CounselPalette.border
+                                    : PLDesign.border,
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(
+                                color: counselUi
+                                    ? CounselPalette.accent
+                                    : PLDesign.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: notesCtrl,
-                    maxLines: 3,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      labelText: 'Notes (optional)',
-                      alignLabelWithHint: true,
-                      labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: PLDesign.border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: PLDesign.primary),
-                      ),
-                    ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Choose file'),
                   ),
                 ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Choose file')),
-            ],
-          ),
-        ),
+              );
+            },
+          );
+          // Dialogs inherit the opening route's theme; counsel routes use light
+          // institutional chrome so radios/labels stay high-contrast.
+          if (!counselUi) return dialogChild;
+          return Theme(data: counselLightTheme(), child: dialogChild);
+        },
       );
       if (metaOk != true || !context.mounted) return;
 
@@ -171,18 +338,27 @@ class _DocumentsLibraryScreenState extends State<DocumentsLibraryScreen> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'webp'],
+        withData: true,
       );
       if (!context.mounted) return;
       if (result == null || result.files.isEmpty) return;
       final f = result.files.single;
-      final path = f.path;
-      if (path == null) return;
       final name = f.name;
+      // Web has no filesystem path; [withData: true] loads bytes on all platforms.
+      final Uint8List? bytes = f.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not read that file. Try another document.'),
+            ),
+          );
+        }
+        return;
+      }
 
-      final session = context.read<CaseContext>();
       if (session.isAttorney) {
-        final nBytes = f.size > 0 ? f.size : await File(path).length();
-        if (CounselAccessPolicy.fileExceedsAttorneyLimit(nBytes)) {
+        if (CounselAccessPolicy.fileExceedsAttorneyLimit(bytes.length)) {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('That file is too large to upload.')),
@@ -196,7 +372,7 @@ class _DocumentsLibraryScreenState extends State<DocumentsLibraryScreen> {
       try {
         await CaseDocumentService.uploadDocument(
           caseId: caseId,
-          file: File(path),
+          bytes: bytes,
           fileName: name,
           category: categoryHolder[0],
           title: title,
@@ -214,7 +390,9 @@ class _DocumentsLibraryScreenState extends State<DocumentsLibraryScreen> {
               content: Text(
                 e is CounselUploadLimitException
                     ? 'That file is too large to upload.'
-                    : 'Upload failed: $e',
+                    : e is CounselCaseAccessException
+                        ? 'You can only upload to a client matter you are linked to.'
+                        : 'Upload failed: $e',
               ),
             ),
           );
@@ -351,12 +529,16 @@ class _DocumentsLibraryScreenState extends State<DocumentsLibraryScreen> {
             ],
           );
 
+    final isAttorney = context.watch<CaseContext>().isAttorney;
     Widget bodyCore = caseId == null
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'No case linked. Complete setup to manage documents.',
+                  isAttorney
+                      ? 'Open a client matter to view and upload documents. '
+                          'Uploads only go to that client.'
+                      : 'No case linked. Complete setup to manage documents.',
                   style: PLDesign.body.copyWith(height: 1.4),
                   textAlign: TextAlign.center,
                 ),

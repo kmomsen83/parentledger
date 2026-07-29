@@ -9,6 +9,7 @@ import '../models/child_model.dart';
 import '../onboarding/onboarding_steps.dart';
 import '../services/child_private_photo_service.dart';
 import '../services/child_service.dart';
+import 'child_profile_screen.dart';
 
 /// Circular child avatar: [NetworkImage] when [imageUrl] is non-empty, else [Icons.child_care].
 Widget buildChildAvatar(String? imageUrl, {double radius = 26}) {
@@ -723,10 +724,17 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
                                                     readOnly: readOnlyShared,
                                                     deleting: busy,
                                                     onTapEdit: () {
-                                                      Navigator.pushNamed(
+                                                      Navigator.push<void>(
                                                         context,
-                                                        '/editChild',
-                                                        arguments: toEdit,
+                                                        MaterialPageRoute<void>(
+                                                          builder: (_) =>
+                                                              ChildProfileScreen(
+                                                            child: toEdit
+                                                                .copyWith(
+                                                              caseId: caseId,
+                                                            ),
+                                                          ),
+                                                        ),
                                                       );
                                                     },
                                                     onDelete: () =>

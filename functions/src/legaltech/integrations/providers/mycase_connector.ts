@@ -1,0 +1,28 @@
+/**
+ * MyCase connector scaffold (Phase 7).
+ * Descriptor + authorize URL construction only; live API disabled.
+ */
+
+import {
+  BaseDisabledConnector,
+  LegalConnectorHttp,
+} from "../connector";
+import {
+  getProviderDescriptor,
+  readProviderCredentials,
+} from "../provider_descriptors";
+import { LegalProviderId } from "../integration_models";
+import { ProviderDescriptor } from "../provider_descriptors";
+
+export class MyCaseConnector extends BaseDisabledConnector {
+  readonly provider: LegalProviderId = "mycase";
+  readonly descriptor: ProviderDescriptor = getProviderDescriptor("mycase");
+
+  constructor(http?: LegalConnectorHttp) {
+    super(http);
+  }
+
+  isConfigured(): boolean {
+    return readProviderCredentials("mycase").configured;
+  }
+}

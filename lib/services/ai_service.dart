@@ -7,9 +7,48 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../models/user_role.dart';
+import 'ryno_mge_client.dart';
 import 'user_role_service.dart';
+
+/// Whitelisted in-app action suggested by Ryno (deep-link style).
+class RynoSuggestedAction {
+  const RynoSuggestedAction({
+    required this.type,
+    required this.label,
+    this.draft,
+  });
+
+  final String type;
+  final String label;
+  final String? draft;
+
+  factory RynoSuggestedAction.fromMap(Map<String, dynamic> map) {
+    final draft = map['draft']?.toString().trim();
+    return RynoSuggestedAction(
+      type: (map['type'] ?? '').toString(),
+      label: (map['label'] ?? map['type'] ?? 'Open').toString(),
+      draft: (draft == null || draft.isEmpty) ? null : draft,
+    );
+  }
+}
+
+/// Ryno assistant reply — optional [aiRequestId] for privacy-safe feedback.
+class AiAssistantReply {
+  const AiAssistantReply({
+    required this.text,
+    this.aiRequestId,
+    this.actions = const [],
+    this.role,
+  });
+
+  final String text;
+  final String? aiRequestId;
+  final List<RynoSuggestedAction> actions;
+  final String? role;
+}
 
 /// Secure AI access — all inference runs in Firebase HTTPS callables (no API keys in-app).
 class AiService {
@@ -37,6 +76,8 @@ class AiService {
   static const int _maxJoinedChars = 95000;
   static const Duration _cacheTtl = Duration(minutes: 20);
   static const Duration _rateLimitWindow = Duration(seconds: 5);
+  /// Chat follow-ups should not wait the full 5s feature throttle.
+  static const Duration _assistantRateLimitWindow = Duration(milliseconds: 750);
 
   static final Map<String, _CacheBucket<Object>> _cache = {};
   static final Map<String, Future<Object?>> _inFlight = {};
@@ -107,11 +148,15 @@ class AiService {
     return out;
   }
 
-  static Future<void> _throttleFeature(String feature) async {
+  static Future<void> _throttleFeature(
+    String feature, {
+    Duration? window,
+  }) async {
+    final gap = window ?? _rateLimitWindow;
     final last = _featureLastNetworkAt[feature];
     final now = DateTime.now();
     if (last != null) {
-      final next = last.add(_rateLimitWindow);
+      final next = last.add(gap);
       if (now.isBefore(next)) {
         await Future<void>.delayed(next.difference(now));
       }
@@ -409,10 +454,35 @@ class AiService {
   }
 
   /// Returns `{ riskLevel: low|medium|high, issues: List<String> }`.
-  /// Unified assistant: app help, case-grounded answers, neutral guidance — intent is inferred server-side.
-  static Future<String> askSmartAssistant(
+  /// Unified assistant (Ryno): app help, case-grounded answers, neutral guidance.
+  /// Intent is inferred server-side. Optional `aiRequestId` links privacy-safe feedback.
+  ///
+  /// When compiled with `--dart-define=USE_RYNO=true` plus MGE defines, may route to
+  /// Ryno receipt verification (same MGE orchestrator path as Ask Ryno).
+  static Future<Map<String, dynamic>> verifyReceipt({
+    required String caseId,
+    required String expenseId,
+    String? documentId,
+  }) async {
+    final callable = _functions().httpsCallable(
+      'analyzeReceiptWithMgeAi',
+      options: HttpsCallableOptions(timeout: _callableTimeout),
+    );
+    final res = await callable.call(<String, dynamic>{
+      'caseId': caseId,
+      'expenseId': expenseId,
+      if (documentId != null) 'documentId': documentId,
+    });
+    return _asStringKeyedMap(res.data);
+  }
+
+  /// an external MGE HTTP agent; otherwise uses the `smartAssistant` Cloud Function
+  /// (MGE orchestrator → provider adapter).
+  static Future<AiAssistantReply> askSmartAssistant(
     String question, {
     String? caseId,
+    /// BCP-47 tag from [LocalePreference] (default English).
+    String locale = 'en',
   }) async {
     final trimmed = question.trim();
     if (trimmed.isEmpty) {
@@ -420,11 +490,28 @@ class AiService {
     }
     final uid = _currentUid();
     if (uid == null) throw StateError('Not signed in');
-    final caseKey = (caseId == null || caseId.trim().isEmpty) ? '_' : caseId.trim();
-    final dedupeHash = _sha256Hex('$uid::$caseKey::$trimmed');
+    final languageTag = locale.trim().isEmpty ? 'en' : locale.trim();
 
-    return _dedupe<String>('assistant_$dedupeHash', () async {
-      await _throttleFeature('assistant');
+    const useRyno = bool.fromEnvironment('USE_RYNO', defaultValue: false);
+    if (useRyno && caseId != null && caseId.trim().isNotEmpty) {
+      final rynoText = await _askRyno(
+        trimmed,
+        caseId: caseId.trim(),
+        locale: languageTag,
+      );
+      if (rynoText != null && rynoText.isNotEmpty) {
+        return AiAssistantReply(text: rynoText);
+      }
+    }
+
+    final caseKey = (caseId == null || caseId.trim().isEmpty) ? '_' : caseId.trim();
+    final dedupeHash = _sha256Hex('$uid::$caseKey::$languageTag::$trimmed');
+
+    return _dedupe<AiAssistantReply>('assistant_$dedupeHash', () async {
+      await _throttleFeature(
+        'assistant',
+        window: _assistantRateLimitWindow,
+      );
       final data = await _withRetry(() async {
         final callable = _functions().httpsCallable(
           'smartAssistant',
@@ -433,6 +520,7 @@ class AiService {
         final res = await callable.call(<String, dynamic>{
           'question': trimmed,
           'caseId': caseId ?? '',
+          'locale': languageTag,
         });
         return _asStringKeyedMap(res.data);
       });
@@ -440,8 +528,91 @@ class AiService {
       if (text.isEmpty) {
         throw StateError('Assistant returned no text.');
       }
-      return text;
+      final reqId = (data['aiRequestId'] ?? '').toString().trim();
+      final actions = <RynoSuggestedAction>[];
+      final rawActions = data['actions'];
+      if (rawActions is List) {
+        for (final item in rawActions) {
+          if (item is Map) {
+            actions.add(
+              RynoSuggestedAction.fromMap(
+                Map<String, dynamic>.from(item),
+              ),
+            );
+          }
+        }
+      }
+      final role = (data['role'] ?? '').toString().trim();
+      return AiAssistantReply(
+        text: text,
+        aiRequestId: reqId.isEmpty ? null : reqId,
+        actions: actions,
+        role: role.isEmpty ? null : role,
+      );
     });
+  }
+
+  /// Privacy-safe feedback for a Ryno response (no provider names shown).
+  static Future<void> submitRynoFeedback({
+    required String aiRequestId,
+    required String rating,
+    String? reasonCategory,
+    String? optionalComment,
+  }) async {
+    final callable = _functions().httpsCallable('submitAiFeedback');
+    await callable.call(<String, dynamic>{
+      'aiRequestId': aiRequestId,
+      'rating': rating,
+      'reasonCategory': reasonCategory ?? rating,
+      if (optionalComment != null && optionalComment.trim().isNotEmpty)
+        'optionalComment': optionalComment.trim(),
+      'platform': kIsWeb ? 'web' : 'mobile',
+    });
+  }
+
+  /// Optional Ryno / MGE path. Configure via:
+  /// `--dart-define=USE_RYNO=true`
+  /// `--dart-define=MGE_BASE_URL=http://10.0.2.2:8000`
+  /// `--dart-define=MGE_API_KEY=...`
+  /// `--dart-define=MGE_APPLICATION_ID=...`
+  /// `--dart-define=MGE_AGENT_ID=...`
+  static Future<String?> _askRyno(
+    String question, {
+    required String caseId,
+    String locale = 'en',
+  }) async {
+    const baseUrl = String.fromEnvironment('MGE_BASE_URL');
+    const apiKey = String.fromEnvironment('MGE_API_KEY');
+    const applicationId = String.fromEnvironment('MGE_APPLICATION_ID');
+    const agentId = String.fromEnvironment('MGE_AGENT_ID');
+    if (baseUrl.isEmpty || apiKey.isEmpty || applicationId.isEmpty || agentId.isEmpty) {
+      return null;
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) {
+      throw StateError('Could not obtain Firebase ID token for Ryno.');
+    }
+    final role = await UserRoleService.currentRole();
+    final client = RynoMgeClient(
+      mgeBaseUrl: baseUrl,
+      mgeApiKey: apiKey,
+      applicationId: applicationId,
+      agentId: agentId,
+    );
+    final resp = await client.ask(
+      message: question,
+      caseId: caseId,
+      firebaseIdToken: idToken,
+      role: role.isAttorney ? 'attorney' : 'parent',
+      locale: locale,
+    );
+    final content = (resp['content'] ?? resp['message'] ?? '').toString().trim();
+    if (content.isEmpty) {
+      throw StateError('Ryno returned no text.');
+    }
+    return content;
   }
 
   static Future<Map<String, dynamic>> detectComplianceIssues(
@@ -531,35 +702,40 @@ class AiService {
       switch (error.code) {
         case 'deadline-exceeded':
         case 'timeout':
-          return 'The AI request timed out. Check your connection and try again.';
+          return 'Ryno couldn’t complete that request right now. Please try again.';
         case 'unauthenticated':
-          return 'Please sign in again to use AI features.';
+          return 'Please sign in again to use Ryno.';
         case 'permission-denied':
           return 'You do not have permission to run this analysis.';
         case 'resource-exhausted':
         case 'unavailable':
-          return 'AI is temporarily busy. Please wait a moment and try again.';
+          return 'Ryno is temporarily busy. Please wait a moment and try again.';
         case 'invalid-argument':
           return error.message?.trim().isNotEmpty == true
               ? error.message!.trim()
               : 'Some inputs were invalid. Try again with different text.';
         case 'failed-precondition':
-          return 'AI is not configured on the server yet. Ask your administrator to set the Gemini key.';
+        case 'internal':
+          return 'Ryno couldn’t complete that request right now. Please try again.';
         default:
           break;
       }
-      final m = error.message?.trim();
-      if (m != null && m.isNotEmpty) return m;
+      final m = error.message?.trim() ?? '';
+      // Never surface provider/config internals to users.
+      if (m.toLowerCase().contains('gemini') ||
+          m.toLowerCase().contains('vertex') ||
+          m.toLowerCase().contains('api key')) {
+        return 'Ryno couldn’t complete that request right now. Please try again.';
+      }
+      if (m.isNotEmpty && m.length < 160) return m;
     }
     if (error is FormatException || error is ArgumentError) {
-      final m = error.toString();
-      if (m.length > 120) return 'Invalid input or response. Please try again.';
-      return m;
+      return 'Invalid input or response. Please try again.';
     }
     if (error is TimeoutException) {
-      return 'The request took too long. Try again.';
+      return 'Ryno couldn’t complete that request right now. Please try again.';
     }
-    return 'Something went wrong. Please try again.';
+    return 'Ryno couldn’t complete that request right now. Please try again.';
   }
 
   static void clearCache() => _cache.clear();

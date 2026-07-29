@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/child_model.dart';
+import '../utils/child_age.dart';
 import '../utils/child_name_normalize.dart';
 
 /// Thrown when another child in the same case already has this normalized name.
@@ -67,6 +68,12 @@ String? medicalNotes,
 String? school,
 String? grade,
 String? activities,
+String? allergies,
+String? medications,
+String? pediatrician,
+String? insuranceInfo,
+String? emergencyContacts,
+String? schoolContact,
 }) async {
     if (await caseHasChildNamedNormalized(caseId, name)) {
       throw DuplicateChildNameException();
@@ -85,6 +92,12 @@ String? activities,
       "grade": grade ?? "",
       "activities": activities ?? "",
       "medicalNotes": medicalNotes ?? "",
+      "allergies": allergies ?? "",
+      "medications": medications ?? "",
+      "pediatrician": pediatrician ?? "",
+      "insuranceInfo": insuranceInfo ?? "",
+      "emergencyContacts": emergencyContacts ?? "",
+      "schoolContact": schoolContact ?? "",
       "createdAt": FieldValue.serverTimestamp(),
       "updatedAt": FieldValue.serverTimestamp(),
     });
@@ -99,7 +112,7 @@ int? age,
 await createChild(
 caseId: caseId,
 name: name,
-dob: DateTime.now().subtract(Duration(days: (age ?? 5) * 365)),
+dob: approximateDobFromAge(age ?? 5),
 gender: "unknown",
 );
 }
@@ -115,6 +128,12 @@ required String school,
 required String grade,
 required String activities,
 required String medicalNotes,
+String? allergies,
+String? medications,
+String? pediatrician,
+String? insuranceInfo,
+String? emergencyContacts,
+String? schoolContact,
 }) async {
     if (await caseHasChildNamedNormalized(caseId, name, excludingChildId: childId)) {
       throw DuplicateChildNameException();
@@ -132,6 +151,12 @@ required String medicalNotes,
           "grade": grade,
           "activities": activities,
           "medicalNotes": medicalNotes,
+          "allergies": allergies ?? "",
+          "medications": medications ?? "",
+          "pediatrician": pediatrician ?? "",
+          "insuranceInfo": insuranceInfo ?? "",
+          "emergencyContacts": emergencyContacts ?? "",
+          "schoolContact": schoolContact ?? "",
           "updatedAt": FieldValue.serverTimestamp(),
         });
   }

@@ -32,6 +32,7 @@ import 'ui/web/web_onboarding_frame.dart';
 import 'ui/web/web_parent_portal.dart';
 import 'ui/web/web_landing_gate.dart';
 import 'ui/web/web_coparent_download_gate.dart';
+import 'ui/web/web_attorney_only_gate.dart';
 import 'ui/web/web_sign_in_page.dart';
 
 /// Maps [CaseContext] + invite deep-link state to the correct screen.
@@ -110,8 +111,28 @@ class _AppRouterState extends State<AppRouter> {
     super.dispose();
   }
 
+  bool get _hasPendingInvite =>
+      _pendingInviteToken != null ||
+      _pendingInviteCode != null ||
+      _pendingInviteId != null ||
+      InviteLinkService.pendingInviteToken.value != null ||
+      InviteLinkService.pendingInviteCode.value != null ||
+      InviteLinkService.pendingInviteId.value != null;
+
+  /// True when the URL/deep-link is an intentional product entry (counsel
+  /// portal, login, invite) — not the public marketing site.
+  bool get _webWantsProductShell =>
+      webSignInRequested() || _hasPendingInvite;
+
   @override
   Widget build(BuildContext context) {
+    // Marketing / non-product URLs must stay on the public site even when a
+    // Firebase session exists. Do not wait for auth/session — bounce early.
+    if (kIsWeb && !_webWantsProductShell) {
+      startupDiag('AppRouter.build', '→ WebLandingRedirect (non-product URL)');
+      return const WebLandingRedirect();
+    }
+
     final session = context.watch<CaseContext>();
 
     if (!session.sessionReadyForRouter) {
@@ -131,25 +152,25 @@ class _AppRouterState extends State<AppRouter> {
       'route branch signedIn=${session.isSignedIn}',
     );
 
-    final hasPendingInvite = _pendingInviteToken != null ||
-        _pendingInviteCode != null ||
-        _pendingInviteId != null ||
-        InviteLinkService.pendingInviteToken.value != null ||
-        InviteLinkService.pendingInviteCode.value != null ||
-        InviteLinkService.pendingInviteId.value != null;
+    final hasPendingInvite = _hasPendingInvite;
 
     if (!session.isSignedIn) {
       if (kIsWeb) {
-        if (hasPendingInvite || webSignInRequested()) {
-          return const WebSignInPage();
-        }
-        return const WebLandingRedirect();
+        return const WebSignInPage();
       }
       return GuestOnboardingGate(hasPendingInvite: hasPendingInvite);
     }
 
     final step = session.onboardingStep;
     final userDocExists = session.userDocExists;
+
+    // `/attorney` is counsel-only — block co-parent / parent accounts there.
+    if (kIsWeb &&
+        session.isSignedIn &&
+        !session.isAttorney &&
+        webAttorneyPortalRequested()) {
+      return const WebAttorneyOnlyGate();
+    }
 
     // Co-parent setup and invite acceptance are app-only; web is for returning users.
     if (kIsWeb &&
@@ -203,13 +224,25 @@ class _AppRouterState extends State<AppRouter> {
 
     /// After invite intake, require in-app legal consent before role onboarding.
     if (step == OnboardingSteps.termsPending) {
-      return webOnboardingFrame(context, const TermsScreen());
+      // fillViewport: TermsScreen uses Expanded + inner scroll; nesting it in
+      // the default unbounded web scroll frame makes the document unreadable.
+      return webOnboardingFrame(
+        context,
+        const TermsScreen(),
+        fillViewport: true,
+      );
     }
 
     // --- Attorney path (after [termsPending] handled above) ---
     if (session.isAttorney) {
       if (OnboardingSession.attorneyShowsSetupWizard(session)) {
-        return webOnboardingFrame(context, const AttorneyOnboardingScreen());
+        // fillViewport: wizard uses Expanded + PageView; unbounded web scroll
+        // nesting collapses the body into an empty/black screen.
+        return webOnboardingFrame(
+          context,
+          const AttorneyOnboardingScreen(),
+          fillViewport: true,
+        );
       }
       if (useWebPortalLayout(context)) {
         return const WebAttorneyPortal();
@@ -230,6 +263,10 @@ class _AppRouterState extends State<AppRouter> {
         return webOnboardingFrame(context, const SignupScreen());
 
       case OnboardingSteps.profileComplete:
+        // Invitees already linked to a case must not see "Invite Co-Parent".
+        if (session.joinedViaCoparentInvite) {
+          return webOnboardingFrame(context, const ChildrenListScreen());
+        }
         return webOnboardingFrame(context, const WorkspaceCoparentSetupScreen());
 
       case OnboardingSteps.coparentInvited:

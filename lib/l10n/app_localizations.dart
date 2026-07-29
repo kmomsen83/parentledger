@@ -5,8 +5,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' as intl;
 
+import 'app_localizations_de.dart';
 import 'app_localizations_en.dart';
 import 'app_localizations_es.dart';
+import 'app_localizations_fr.dart';
+import 'app_localizations_it.dart';
+import 'app_localizations_pt.dart';
 
 // ignore_for_file: type=lint
 
@@ -94,8 +98,15 @@ abstract class AppLocalizations {
 
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
+    Locale('de'),
     Locale('en'),
-    Locale('es')
+    Locale('es'),
+    Locale('es', '419'),
+    Locale('es', 'ES'),
+    Locale('fr'),
+    Locale('it'),
+    Locale('pt'),
+    Locale('pt', 'BR')
   ];
 
   /// No description provided for @startupConnectionIssue_neutral.
@@ -6113,19 +6124,19 @@ abstract class AppLocalizations {
   /// No description provided for @viewAllThreads_neutral.
   ///
   /// In en, this message translates to:
-  /// **'View All Threads'**
+  /// **'Open messages'**
   String get viewAllThreads_neutral;
 
   /// No description provided for @viewAllThreads_professional.
   ///
   /// In en, this message translates to:
-  /// **'View All Threads'**
+  /// **'Open messages'**
   String get viewAllThreads_professional;
 
   /// No description provided for @viewAllThreads_legal.
   ///
   /// In en, this message translates to:
-  /// **'View All Threads'**
+  /// **'Open messages'**
   String get viewAllThreads_legal;
 
   /// No description provided for @documentUploaded_neutral.
@@ -8407,20 +8418,56 @@ class _AppLocalizationsDelegate
   }
 
   @override
-  bool isSupported(Locale locale) =>
-      <String>['en', 'es'].contains(locale.languageCode);
+  bool isSupported(Locale locale) => <String>[
+        'de',
+        'en',
+        'es',
+        'fr',
+        'it',
+        'pt'
+      ].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;
 }
 
 AppLocalizations lookupAppLocalizations(Locale locale) {
+  // Lookup logic when language+country codes are specified.
+  switch (locale.languageCode) {
+    case 'es':
+      {
+        switch (locale.countryCode) {
+          case '419':
+            return AppLocalizationsEs419();
+          case 'ES':
+            return AppLocalizationsEsEs();
+        }
+        break;
+      }
+    case 'pt':
+      {
+        switch (locale.countryCode) {
+          case 'BR':
+            return AppLocalizationsPtBr();
+        }
+        break;
+      }
+  }
+
   // Lookup logic when only language code is specified.
   switch (locale.languageCode) {
+    case 'de':
+      return AppLocalizationsDe();
     case 'en':
       return AppLocalizationsEn();
     case 'es':
       return AppLocalizationsEs();
+    case 'fr':
+      return AppLocalizationsFr();
+    case 'it':
+      return AppLocalizationsIt();
+    case 'pt':
+      return AppLocalizationsPt();
   }
 
   throw FlutterError(

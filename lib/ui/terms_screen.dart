@@ -12,7 +12,8 @@ import '../onboarding/onboarding_steps.dart';
 import '../providers/case_context.dart';
 
 /// Mandatory onboarding: user must scroll the full legal bundle and check consent
-/// before [onboardingStep] advances (parents → [profileComplete], attorneys → [attorneyProfile]).
+/// before [onboardingStep] advances (parents → setup or children if invitee,
+/// attorneys → [attorneyProfile]).
 ///
 /// Loads [assets/legal/terms_of_service.md] with embedded fallback.
 class TermsScreen extends StatefulWidget {
@@ -96,9 +97,33 @@ class _TermsScreenState extends State<TermsScreen> {
 
     try {
       final caseContext = context.read<CaseContext>();
-      final nextStep = caseContext.isAttorney
-          ? OnboardingSteps.attorneyProfile
-          : OnboardingSteps.profileComplete;
+      var joinedViaInvite = caseContext.joinedViaCoparentInvite;
+      if (!joinedViaInvite) {
+        final cid = caseContext.caseId?.trim() ?? '';
+        if (cid.isNotEmpty) {
+          try {
+            final caseSnap = await FirebaseFirestore.instance
+                .collection('cases')
+                .doc(cid)
+                .get();
+            final ownerId =
+                (caseSnap.data()?['ownerId'] as String?)?.trim() ?? '';
+            if (ownerId.isNotEmpty && ownerId != user.uid) {
+              joinedViaInvite = true;
+            }
+          } catch (_) {}
+        }
+      }
+
+      final String nextStep;
+      if (caseContext.isAttorney) {
+        nextStep = OnboardingSteps.attorneyProfile;
+      } else if (joinedViaInvite) {
+        // Invitees already share a case — skip "Invite Co-Parent" setup.
+        nextStep = OnboardingSteps.coparentInvited;
+      } else {
+        nextStep = OnboardingSteps.profileComplete;
+      }
 
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set(
         {
@@ -107,6 +132,8 @@ class _TermsScreenState extends State<TermsScreen> {
           'legalConsentVersion': kLegalConsentDocumentVersion,
           'termsAcceptedAt': FieldValue.serverTimestamp(),
           'onboardingStep': nextStep,
+          if (joinedViaInvite && !caseContext.isAttorney)
+            'joinedViaCoparentInvite': true,
         },
         SetOptions(merge: true),
       );
@@ -145,105 +172,121 @@ class _TermsScreenState extends State<TermsScreen> {
           elevation: 0,
         ),
         body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: Text(
-                  _hasScrolledToBottom
-                      ? 'Review the Terms of Service and Privacy Policy below, then check the box to confirm.'
-                      : 'Scroll through the entire document to the bottom to enable the confirmation box.',
-                  style: PLDesign.caption.copyWith(color: PLDesign.textMuted, height: 1.35),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: Scrollbar(
-                  controller: _scroll,
-                  thumbVisibility: true,
-                  child: _loadingBody
-                      ? const Center(child: CircularProgressIndicator())
-                      : NotificationListener<ScrollNotification>(
-                          onNotification: _onScrollNotification,
-                          child: SingleChildScrollView(
-                            controller: _scroll,
-                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                            child: MarkdownBody(
-                              data: _markdown,
-                              selectable: true,
-                              styleSheet:
-                                  MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                                p: TextStyle(
-                                  color: PLDesign.textPrimary.withValues(alpha: 0.88),
-                                  height: 1.45,
-                                  fontSize: 14,
-                                ),
-                                h1: TextStyle(
-                                  color: PLDesign.textPrimary,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                                h2: TextStyle(
-                                  color: PLDesign.textPrimary,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                                listBullet: TextStyle(color: PLDesign.textMuted),
-                              ),
-                            ),
-                          ),
-                        ),
-                ),
-              ),
-              InkWell(
-                onTap: _hasScrolledToBottom
-                    ? () => setState(() => _accepted = !_accepted)
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 20, 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Checkbox(
-                        value: _accepted,
-                        onChanged: _hasScrolledToBottom
-                            ? (v) => setState(() => _accepted = v ?? false)
-                            : null,
-                        activeColor: PLDesign.primary,
-                      ),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Text(
-                            context.tTone('iAgreeToTheTerms'),
-                            style: TextStyle(
-                              color: _hasScrolledToBottom
-                                  ? PLDesign.textPrimary.withValues(alpha: 0.88)
-                                  : PLDesign.textMuted,
-                              height: 1.35,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                child: Opacity(
-                  opacity: _canSubmit ? 1 : 0.45,
-                  child: PLDesign.primaryButton(
-                    label: _loading ? 'Saving…' : 'Accept & continue',
-                    onTap: _canSubmit && !_loading ? _accept : () {},
-                  ),
-                ),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Unbounded height (e.g. nested under an outer scroll view) would
+              // collapse the Expanded document pane — give it a usable viewport.
+              final body = _buildBody(context);
+              if (!constraints.hasBoundedHeight) {
+                final fallbackH =
+                    (MediaQuery.sizeOf(context).height * 0.85).clamp(420.0, 900.0);
+                return SizedBox(height: fallbackH, child: body);
+              }
+              return body;
+            },
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+          child: Text(
+            _hasScrolledToBottom
+                ? 'Review the Terms of Service and Privacy Policy below, then check the box to confirm.'
+                : 'Scroll through the entire document to the bottom to enable the confirmation box.',
+            style: PLDesign.caption.copyWith(color: PLDesign.textMuted, height: 1.35),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Scrollbar(
+            controller: _scroll,
+            thumbVisibility: true,
+            child: _loadingBody
+                ? const Center(child: CircularProgressIndicator())
+                : NotificationListener<ScrollNotification>(
+                    onNotification: _onScrollNotification,
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                      child: MarkdownBody(
+                        data: _markdown,
+                        selectable: true,
+                        styleSheet:
+                            MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                          p: TextStyle(
+                            color: PLDesign.textPrimary.withValues(alpha: 0.88),
+                            height: 1.45,
+                            fontSize: 14,
+                          ),
+                          h1: TextStyle(
+                            color: PLDesign.textPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          h2: TextStyle(
+                            color: PLDesign.textPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          listBullet: TextStyle(color: PLDesign.textMuted),
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+        InkWell(
+          onTap: _hasScrolledToBottom
+              ? () => setState(() => _accepted = !_accepted)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 20, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Checkbox(
+                  value: _accepted,
+                  onChanged: _hasScrolledToBottom
+                      ? (v) => setState(() => _accepted = v ?? false)
+                      : null,
+                  activeColor: PLDesign.primary,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      context.tTone('iAgreeToTheTerms'),
+                      style: TextStyle(
+                        color: _hasScrolledToBottom
+                            ? PLDesign.textPrimary.withValues(alpha: 0.88)
+                            : PLDesign.textMuted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Opacity(
+            opacity: _canSubmit ? 1 : 0.45,
+            child: PLDesign.primaryButton(
+              label: _loading ? 'Saving…' : 'Accept & continue',
+              onTap: _canSubmit && !_loading ? _accept : () {},
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

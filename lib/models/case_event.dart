@@ -41,7 +41,8 @@ class CaseEvent {
       type == 'expense' ||
       type == CaseEventTypes.expenseCreated ||
       type == CaseEventTypes.expenseApproved ||
-      type == CaseEventTypes.expenseDenied;
+      type == CaseEventTypes.expenseDenied ||
+      type == CaseEventTypes.expenseRevised;
 
   bool get isScheduleLike =>
       type == 'exchange' ||
@@ -54,8 +55,7 @@ class CaseEvent {
       type == 'message_sent';
 
   bool get isDocumentLike =>
-      type == 'document' ||
-      title.toLowerCase() == 'document';
+      type == 'document' || title.toLowerCase() == 'document';
 
   /// From `cases/{caseId}/timeline/{eventId}` overlay (merged into [metadata]).
   bool get isEvidence => metadata['isEvidence'] == true;
@@ -63,9 +63,8 @@ class CaseEvent {
   factory CaseEvent.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final map = doc.data() ?? <String, dynamic>{};
     final createdAtTs = map['createdAt'] ?? map['timestamp'];
-    final createdAt = createdAtTs is Timestamp
-        ? createdAtTs.toDate()
-        : DateTime.now();
+    final createdAt =
+        createdAtTs is Timestamp ? createdAtTs.toDate() : DateTime.now();
 
     final caseId = (map['caseId'] ?? '').toString();
     final type = (map['type'] ?? '').toString();
@@ -73,8 +72,8 @@ class CaseEvent {
       map['metadata'] as Map? ?? map['data'] as Map? ?? {},
     );
 
-    final hasNewShape =
-        map.containsKey('actorId') && (map.containsKey('title') || map.containsKey('description'));
+    final hasNewShape = map.containsKey('actorId') &&
+        (map.containsKey('title') || map.containsKey('description'));
 
     if (hasNewShape) {
       return CaseEvent(
@@ -90,7 +89,8 @@ class CaseEvent {
       );
     }
 
-    final legacyData = Map<String, dynamic>.from(map['data'] as Map? ?? <String, dynamic>{});
+    final legacyData =
+        Map<String, dynamic>.from(map['data'] as Map? ?? <String, dynamic>{});
     final createdBy = (map['createdBy'] ?? '').toString();
 
     final derived = _deriveLegacyPresentation(type, legacyData);
@@ -131,6 +131,7 @@ class CaseEventTypes {
   static const expenseCreated = 'expense_created';
   static const expenseApproved = 'expense_approved';
   static const expenseDenied = 'expense_denied';
+  static const expenseRevised = 'expense_revised';
   static const scheduleCreated = 'schedule_created';
   static const scheduleUpdated = 'schedule_updated';
   static const statusChange = 'status_change';

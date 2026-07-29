@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
 
 import '../../design/design.dart';
+import '../../services/attorney_client_invitation_service.dart';
 import '../../services/attorney_notification_preferences.dart';
+import '../../services/counsel_portal_cache.dart';
+import '../../services/push_notification_service.dart';
 import '../entry_screen.dart';
 import '../widgets/delete_account_dialogs.dart';
 
@@ -32,6 +35,8 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  bool _submittingVerification = false;
+  String _verificationStatus = 'notSubmitted';
   Map<String, bool> _notifCats = {};
 
   @override
@@ -73,6 +78,9 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
       _jurisdiction.text = (d['jurisdiction'] ?? d['barState'] ?? '').toString();
       _logoUrl.text = (d['firmLogoUrl'] ?? d['logoUrl'] ?? '').toString();
       _photoUrl.text = (d['profilePhotoUrl'] ?? d['photoURL'] ?? '').toString();
+      // Legacy counsel without a status remain usable; new self-serve starts notSubmitted.
+      final vs = (d['verificationStatus'] ?? '').toString().trim();
+      _verificationStatus = vs.isEmpty ? 'approved' : vs;
       _loading = false;
     });
     final prefs = await AttorneyNotificationPreferences.loadAll();
@@ -125,6 +133,7 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
   }
 
   Future<void> _signOut() async {
+    CounselPortalCache.instance.clearOnSignOut();
     await FirebaseAuth.instance.signOut();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -132,6 +141,65 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
       (_) => false,
     );
   }
+
+  Future<void> _submitVerification() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    setState(() => _submittingVerification = true);
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set(
+        {
+          'firstName': _firstName.text.trim(),
+          'lastName': _lastName.text.trim(),
+          'firmName': _firm.text.trim(),
+          'email': _email.text.trim(),
+          'phone': _phone.text.trim(),
+          'address': _address.text.trim(),
+          'barNumber': _bar.text.trim(),
+          'jurisdiction': _jurisdiction.text.trim(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+      await AttorneyClientInvitationService.submitVerification(
+        fullName: '${_firstName.text.trim()} ${_lastName.text.trim()}'.trim(),
+        firmName: _firm.text.trim(),
+        workEmail: _email.text.trim(),
+        workPhone: _phone.text.trim(),
+        officeAddress: _address.text.trim(),
+        barNumber: _bar.text.trim(),
+        barState: _jurisdiction.text.trim(),
+        jurisdictionStates: _jurisdiction.text.trim().isEmpty
+            ? null
+            : [_jurisdiction.text.trim()],
+      );
+      if (!mounted) return;
+      setState(() => _verificationStatus = 'pending');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Verification submitted for administrator review. This is not automatic approval.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _submittingVerification = false);
+    }
+  }
+
+  String get _verificationLabel => switch (_verificationStatus) {
+        'pending' => 'Pending administrator review',
+        'approved' => 'Approved',
+        'rejected' => 'Rejected — update and resubmit',
+        'suspended' => 'Suspended',
+        'expired' => 'Expired — please resubmit',
+        _ => 'Not submitted',
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -184,10 +252,69 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
                     keyboard: TextInputType.url),
                 const SizedBox(height: 28),
                 Text(
+                  'Attorney verification',
+                  style: PLDesign.sectionTitle.copyWith(fontSize: 16),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'ParentLedger reviews bar and firm details before marking counsel verified. '
+                  'Status: $_verificationLabel.',
+                  style: PLDesign.caption.copyWith(height: 1.35),
+                ),
+                const SizedBox(height: 12),
+                if (_verificationStatus != 'approved' &&
+                    _verificationStatus != 'pending' &&
+                    _verificationStatus != 'suspended')
+                  FilledButton(
+                    onPressed:
+                        _submittingVerification ? null : _submitVerification,
+                    child: _submittingVerification
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Submit for verification review'),
+                  ),
+                if (_verificationStatus == 'pending')
+                  Text(
+                    'Your submission is awaiting administrator review.',
+                    style: PLDesign.caption.copyWith(height: 1.35),
+                  ),
+                const SizedBox(height: 28),
+                Text(
                   'Notification categories',
                   style: PLDesign.sectionTitle.copyWith(fontSize: 16),
                 ),
                 const SizedBox(height: 8),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.notifications_active_outlined,
+                    color: PLDesign.textPrimary,
+                  ),
+                  title: Text('Phone alerts', style: PLDesign.body),
+                  subtitle: Text(
+                    'Allow lock-screen notifications for client activity',
+                    style: PLDesign.caption.copyWith(height: 1.3),
+                  ),
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final ok = await PushNotificationService
+                        .requestPermissionAndRegister();
+                    if (!mounted) return;
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? 'Phone notifications are enabled.'
+                              : 'Notifications were denied. Enable them in system Settings.',
+                        ),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                ),
                 ...AttorneyNotificationPreferences.allCategories.map((c) {
                   final label = switch (c) {
                     AttorneyNotificationPreferences.catExchange =>
@@ -246,8 +373,9 @@ class _AttorneyProfileScreenState extends State<AttorneyProfileScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'You can review timelines, expenses, messages, and exports for linked matters. '
-                  'You cannot post as a parent or alter protected communication history.',
+                  'Counsel Pro is free — attorneys never pay. Review timelines, children, '
+                  'expenses, messages, and exports for linked matters. Use Ryno to prepare '
+                  'briefs and court packages. You cannot post as a parent or alter protected history.',
                   style: PLDesign.caption.copyWith(height: 1.4),
                 ),
               ],

@@ -6,8 +6,18 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>es</string>
+		<string>es-419</string>
+		<string>de</string>
+		<string>fr</string>
+		<string>it</string>
+		<string>pt-BR</string>
+	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Parentledger</string>
+	<string>ParentLedger</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -100,6 +110,8 @@
 	<string>ParentLedger uses the microphone only when you tap the voice button to dictate notes for an exchange or summary.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>ParentLedger converts your dictated notes into text on this device so you can add them to entries and summaries.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>mailto</string>

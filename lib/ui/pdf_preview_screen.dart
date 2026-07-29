@@ -1,17 +1,16 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../design/design.dart';
 
-/// Full-screen PDF preview from a local file path (preferred), remote URL, or raw bytes.
+/// Full-screen PDF preview from a local file path, remote URL, or raw bytes.
 ///
-/// Share opens the system sheet only when the user taps Share — never automatically.
+/// Uses [PdfPreview] everywhere (including Flutter Web /attorney) so counsel
+/// can View PDF before print without dart:io.
 class PDFPreviewScreen extends StatefulWidget {
   const PDFPreviewScreen({
     super.key,
@@ -24,15 +23,9 @@ class PDFPreviewScreen extends StatefulWidget {
           'Provide filePath, downloadUrl, or initialBytes',
         );
 
-  /// Primary: absolute path to a fully written PDF on disk.
   final String? filePath;
-
-  /// Fallback: download then cache to a temp file before display.
   final String? downloadUrl;
-
-  /// Fallback: write to temp file before display (ensures on-disk source for the viewer).
   final Uint8List? initialBytes;
-
   final String title;
 
   @override
@@ -40,10 +33,9 @@ class PDFPreviewScreen extends StatefulWidget {
 }
 
 class _PDFPreviewScreenState extends State<PDFPreviewScreen> {
-  String? _resolvedPath;
+  Uint8List? _bytes;
   Object? _error;
   bool _resolving = true;
-  bool _pdfReady = false;
 
   @override
   void initState() {
@@ -53,29 +45,10 @@ class _PDFPreviewScreenState extends State<PDFPreviewScreen> {
 
   Future<void> _resolveSource() async {
     try {
-      final existing = widget.filePath;
-      if (existing != null && existing.isNotEmpty) {
-        final f = File(existing);
-        if (await f.exists() && await f.length() > 0) {
-          if (!mounted) return;
-          setState(() {
-            _resolvedPath = f.absolute.path;
-            _resolving = false;
-          });
-          return;
-        }
-      }
-
-      final bytes = widget.initialBytes;
-      if (bytes != null && bytes.isNotEmpty) {
-        final dir = await getTemporaryDirectory();
-        final file = File(
-          '${dir.path}/court_summary_preview_${DateTime.now().millisecondsSinceEpoch}.pdf',
-        );
-        await file.writeAsBytes(bytes, flush: true);
+      if (widget.initialBytes != null && widget.initialBytes!.isNotEmpty) {
         if (!mounted) return;
         setState(() {
-          _resolvedPath = file.absolute.path;
+          _bytes = widget.initialBytes;
           _resolving = false;
         });
         return;
@@ -87,14 +60,21 @@ class _PDFPreviewScreenState extends State<PDFPreviewScreen> {
         if (res.statusCode != 200) {
           throw Exception('HTTP ${res.statusCode}');
         }
-        final dir = await getTemporaryDirectory();
-        final file = File(
-          '${dir.path}/court_summary_dl_${DateTime.now().millisecondsSinceEpoch}.pdf',
-        );
-        await file.writeAsBytes(res.bodyBytes, flush: true);
         if (!mounted) return;
         setState(() {
-          _resolvedPath = file.absolute.path;
+          _bytes = res.bodyBytes;
+          _resolving = false;
+        });
+        return;
+      }
+
+      final path = widget.filePath;
+      if (path != null && path.isNotEmpty) {
+        final bytes = await XFile(path).readAsBytes();
+        if (bytes.isEmpty) throw StateError('Empty PDF file');
+        if (!mounted) return;
+        setState(() {
+          _bytes = bytes;
           _resolving = false;
         });
         return;
@@ -111,19 +91,20 @@ class _PDFPreviewScreenState extends State<PDFPreviewScreen> {
   }
 
   Future<void> _share() async {
-    final path = _resolvedPath;
-    if (path == null || path.isEmpty) return;
-    final f = File(path);
-    if (!await f.exists()) return;
-    await Share.shareXFiles(
-      [
-        XFile(
-          path,
-          mimeType: 'application/pdf',
-          name: 'court_summary.pdf',
-        ),
-      ],
-      subject: widget.title,
+    final bytes = _bytes;
+    if (bytes == null || bytes.isEmpty) return;
+    await Printing.sharePdf(
+      bytes: bytes,
+      filename: 'parentledger_export.pdf',
+    );
+  }
+
+  Future<void> _print() async {
+    final bytes = _bytes;
+    if (bytes == null || bytes.isEmpty) return;
+    await Printing.layoutPdf(
+      onLayout: (_) async => bytes,
+      name: widget.title,
     );
   }
 
@@ -133,15 +114,21 @@ class _PDFPreviewScreenState extends State<PDFPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final ready = _bytes != null && !_resolving && _error == null;
     return Scaffold(
       backgroundColor: PLDesign.background,
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
           IconButton(
+            icon: const Icon(Icons.print_outlined),
+            tooltip: 'Print',
+            onPressed: ready ? _print : null,
+          ),
+          IconButton(
             icon: const Icon(Icons.ios_share_rounded),
             tooltip: 'Share',
-            onPressed: (_resolvedPath != null && !_resolving) ? _share : null,
+            onPressed: ready ? _share : null,
           ),
           IconButton(
             icon: const Icon(Icons.close_rounded),
@@ -150,64 +137,67 @@ class _PDFPreviewScreenState extends State<PDFPreviewScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: ready
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _share,
+                        icon: const Icon(Icons.ios_share_rounded),
+                        label: const Text('Share'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _print,
+                        icon: const Icon(Icons.print_outlined),
+                        label: const Text('Print'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
       body: _resolving
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Could not load PDF.',
-                      style: PLDesign.body,
-                      textAlign: TextAlign.center,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Could not load PDF.',
+                          style: PLDesign.body,
+                          textAlign: TextAlign.center,
+                        ),
+                        if (_bytes != null) ...[
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: _print,
+                            child: const Text('Open print preview'),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 )
-              : _resolvedPath == null
-                  ? Center(
-                      child: Text(
-                        'No PDF file.',
-                        style: PLDesign.body,
-                      ),
-                    )
-                  : Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Positioned.fill(
-                          child: PDFView(
-                            filePath: _resolvedPath,
-                            enableSwipe: true,
-                            swipeHorizontal: false,
-                            autoSpacing: true,
-                            pageFling: true,
-                            backgroundColor: PLDesign.background,
-                            onRender: (_) {
-                              if (!mounted) return;
-                              setState(() => _pdfReady = true);
-                            },
-                            onError: (e) {
-                              if (!mounted) return;
-                              setState(() {
-                                _error = e;
-                                _pdfReady = false;
-                              });
-                            },
-                            onPageError: (page, e) {
-                              if (!mounted) return;
-                              setState(() => _error = e);
-                            },
-                          ),
-                        ),
-                        if (!_pdfReady)
-                          Positioned.fill(
-                            child: ColoredBox(
-                              color: PLDesign.background,
-                              child: const Center(
-                                child: CircularProgressIndicator(),
-                              ),
-                            ),
-                          ),
-                      ],
+              : _bytes == null
+                  ? Center(child: Text('No PDF file.', style: PLDesign.body))
+                  : PdfPreview(
+                      build: (_) async => _bytes!,
+                      allowPrinting: false,
+                      allowSharing: false,
+                      canChangePageFormat: false,
+                      canChangeOrientation: false,
+                      canDebug: false,
+                      pdfFileName: 'parentledger_export.pdf',
                     ),
     );
   }

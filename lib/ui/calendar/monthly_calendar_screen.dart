@@ -21,9 +21,10 @@ import '../../services/timeline_violation_filter.dart';
 import '../../widgets/holiday_modal.dart';
 import '../widgets/premium_upgrade_sheet.dart';
 import 'day_detail_screen.dart';
+import 'holidays_tab.dart';
 import 'set_custody_schedule_sheet.dart';
 
-/// Data-driven month grid backed by [caseEvents]. Swipe or header buttons change month.
+/// Custody calendar with Month grid and Holidays schedule tabs.
 ///
 /// Navigation entry points use [CalendarMonthViewScreen] (see `calendar_month_view_screen.dart`).
 class CalendarMonthViewScreen extends StatefulWidget {
@@ -34,8 +35,25 @@ class CalendarMonthViewScreen extends StatefulWidget {
       _CalendarMonthViewScreenState();
 }
 
-class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
+class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen>
+    with SingleTickerProviderStateMixin {
   DateTime _focusedDay = DateTime.now();
+  late final TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
 
   List<CaseEvent>? _groupedSourceRef;
   Map<DateTime, List<CaseEvent>>? _groupedByDayCache;
@@ -207,42 +225,56 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
     return Scaffold(
       backgroundColor: PLDesign.background,
       appBar: AppBar(
-        title: const Text('Monthly Calendar'),
+        title: const Text('Calendar'),
         backgroundColor: PLDesign.surface,
         foregroundColor: PLDesign.textPrimary,
+        bottom: TabBar(
+          controller: _tabController,
+          labelColor: PLDesign.primary,
+          unselectedLabelColor: PLDesign.textMuted,
+          indicatorColor: PLDesign.primary,
+          tabs: const [
+            Tab(text: 'Month'),
+            Tab(text: 'Holidays'),
+          ],
+        ),
         actions: [
-          IconButton(
-            tooltip: 'Add holiday',
-            icon: const Icon(Icons.celebration_outlined),
-            onPressed: caseId == null || caseId.isEmpty
-                ? null
-                : scheduleParentLocked
-                    ? () {
-                        showPremiumUpgradeSheet(
-                          context,
-                          feature: DashboardPremiumFeature.calendarScheduling,
-                        );
-                      }
-                    : () async {
-                        try {
-                          final r = await CustodyScheduleService.fetchActiveRule(
-                            caseId,
-                          );
-                          if (!context.mounted) return;
-                          await showCreateHolidayDialog(
-                            context: context,
-                            caseId: caseId,
-                            rule: r,
-                            initialDate: _focusedDay,
-                          );
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Could not load schedule: $e')),
+          if (_tabController.index == 0)
+            IconButton(
+              tooltip: 'Add holiday',
+              icon: const Icon(Icons.celebration_outlined),
+              onPressed: caseId == null || caseId.isEmpty
+                  ? null
+                  : scheduleParentLocked
+                      ? () {
+                          showPremiumUpgradeSheet(
+                            context,
+                            feature: DashboardPremiumFeature.calendarScheduling,
                           );
                         }
-                      },
-          ),
+                      : () async {
+                          try {
+                            final r =
+                                await CustodyScheduleService.fetchActiveRule(
+                              caseId,
+                            );
+                            if (!context.mounted) return;
+                            await showCreateHolidayDialog(
+                              context: context,
+                              caseId: caseId,
+                              rule: r,
+                              initialDate: _focusedDay,
+                            );
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not load schedule: $e'),
+                              ),
+                            );
+                          }
+                        },
+            ),
         ],
       ),
       body: caseId == null || caseId.isEmpty
@@ -252,7 +284,22 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
                 style: PLDesign.body.copyWith(color: PLDesign.textMuted),
               ),
             )
-          : StreamBuilder<List<CaseEvent>>(
+          : TabBarView(
+              controller: _tabController,
+              children: [
+                _buildMonthBody(context, caseId, scheduleParentLocked),
+                const CalendarHolidaysTab(),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildMonthBody(
+    BuildContext context,
+    String caseId,
+    bool scheduleParentLocked,
+  ) {
+    return StreamBuilder<List<CaseEvent>>(
               stream: CaseEventService.watchCaseEvents(caseId),
               builder: (context, snap) {
                 if (snap.hasError) {
@@ -737,8 +784,7 @@ class _CalendarMonthViewScreenState extends State<CalendarMonthViewScreen> {
               },
             );
           },
-        ),
-    );
+        );
   }
 }
 

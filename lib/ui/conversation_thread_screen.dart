@@ -5,23 +5,30 @@ import 'package:parentledger/l10n/context_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../design/design.dart';
 import '../providers/case_context.dart';
 import '../util/subscription_gate.dart';
 import '../services/case_messaging_service.dart';
 import '../services/counsel_access_policy.dart';
+import '../services/message_attachment_upload.dart';
 import '../services/message_service.dart';
 import '../services/messaging_flow_telemetry.dart';
 import '../services/ai_service.dart';
 import 'widgets/ai_loading_skeleton.dart';
 import '../services/court_pdf_service.dart';
 import '../services/legal_summary_service.dart';
+import '../services/timeline_actor_resolver.dart';
+import '../services/counsel_display_names.dart';
 import 'legal_summary_detail_screen.dart';
 import 'legal_transcription_screen.dart';
+import 'pdf_preview_screen.dart';
 import 'widgets/empty_state_panel.dart';
 import 'widgets/trust_elements.dart';
 
@@ -40,6 +47,7 @@ class ConversationThreadScreen extends StatefulWidget {
     this.flaggedOnly = false,
     this.initialComposerText,
     this.embedInParent = false,
+    this.highlightMessageId,
   }) : conversationId =
             conversationId ?? CaseMessagingService.defaultConversationId;
 
@@ -55,6 +63,9 @@ class ConversationThreadScreen extends StatefulWidget {
 
   /// Optional draft placed in the composer (e.g. day context from calendar).
   final String? initialComposerText;
+
+  /// When set (e.g. evidence search), scroll/highlight this message once loaded.
+  final String? highlightMessageId;
 
   @override
   State<ConversationThreadScreen> createState() =>
@@ -87,6 +98,9 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
   bool _courtSummaryBusy = false;
   bool _markedReadOnce = false;
   bool _trustBannerMinimized = false;
+  bool _didScrollToHighlight = false;
+  final List<MessageAttachmentDraft> _pendingAttachments = [];
+  final Map<String, String> _senderNames = {};
 
   /// Updated each [build] for [controller] listener (no async role lookup).
   bool _composerIsAttorney = false;
@@ -183,6 +197,58 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
 
   String _body(Map<String, dynamic> m) => (m['text'] ?? '').toString();
 
+  List<Widget> _attachmentWidgets(Map<String, dynamic> m, Color fg) {
+    final raw = m['attachments'];
+    if (raw is! List || raw.isEmpty) return const [];
+    final widgets = <Widget>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      final name = (map['fileName'] ?? 'Attachment').toString();
+      final url = (map['downloadUrl'] ?? '').toString();
+      final mime = (map['mimeType'] ?? '').toString().toLowerCase();
+      final isImage = mime.startsWith('image/');
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: InkWell(
+            onTap: url.isEmpty
+                ? null
+                : () async {
+                    final uri = Uri.tryParse(url);
+                    if (uri == null) return;
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  },
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isImage ? Icons.image_outlined : Icons.attach_file,
+                  size: 16,
+                  color: fg,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    name,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.underline,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return widgets;
+  }
+
   bool _hasRisk(Map<String, dynamic> m) {
     return m['legalFlag'] != null;
   }
@@ -196,6 +262,30 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
       _scrollController.jumpTo(0);
+    });
+  }
+
+  void _maybeScrollToHighlight(List<QueryDocumentSnapshot> displayDocs) {
+    final target = widget.highlightMessageId?.trim();
+    if (target == null ||
+        target.isEmpty ||
+        _didScrollToHighlight ||
+        displayDocs.isEmpty) {
+      return;
+    }
+    final idx = displayDocs.indexWhere((d) => d.id == target);
+    if (idx < 0) return;
+    _didScrollToHighlight = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients || !mounted) return;
+      // reverse:true list — index 0 is newest at top.
+      const approxItem = 96.0;
+      final offset = (idx * approxItem).clamp(
+        0.0,
+        _scrollController.position.maxScrollExtent,
+      );
+      _scrollController.jumpTo(offset);
+      setState(() {});
     });
   }
 
@@ -220,15 +310,200 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
         content: Text(message),
         action: SnackBarAction(
           label: context.tTone('retry'),
-          onPressed: () => unawaited(send()),
+          onPressed: () => unawaited(_attemptSend()),
         ),
       ),
     );
   }
 
+  Future<void> _pickPhotoAttachment() async {
+    if (_pendingAttachments.length >= 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Up to 4 attachments per message.')),
+      );
+      return;
+    }
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+      maxWidth: 2000,
+    );
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    if (bytes.isEmpty || !mounted) return;
+    setState(() {
+      _pendingAttachments.add(
+        MessageAttachmentDraft(
+          bytes: Uint8List.fromList(bytes),
+          fileName: picked.name.isNotEmpty ? picked.name : 'photo.jpg',
+          mimeType: picked.mimeType,
+        ),
+      );
+    });
+  }
+
+  Future<void> _pickFileAttachment() async {
+    if (_pendingAttachments.length >= 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Up to 4 attachments per message.')),
+      );
+      return;
+    }
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty) return;
+    final f = result.files.first;
+    final bytes = f.bytes;
+    if (bytes == null || bytes.isEmpty) return;
+    if (!mounted) return;
+    setState(() {
+      _pendingAttachments.add(
+        MessageAttachmentDraft(
+          bytes: Uint8List.fromList(bytes),
+          fileName: f.name,
+          mimeType: null,
+        ),
+      );
+    });
+  }
+
+  Future<void> _showAttachSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: PLDesign.surface,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: const Text('Photo'),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(_pickPhotoAttachment());
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('PDF or image file'),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(_pickFileAttachment());
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// True only when the draft contains explicit concerning language.
+  /// Ordinary co-parent messages send with no Ryno involvement.
+  static bool _hasExplicitToneTriggers(String text) {
+    final t = text.toLowerCase();
+    const triggers = <String>[
+      'kill',
+      'die',
+      'dead',
+      'threat',
+      'threaten',
+      'hurt you',
+      'hurt him',
+      'hurt her',
+      'beat you',
+      'stupid',
+      'idiot',
+      'moron',
+      'bitch',
+      'bastard',
+      'asshole',
+      'fuck',
+      'shit',
+      'damn you',
+      'hate you',
+      'hate him',
+      'hate her',
+      'never see the kids',
+      'never see your kids',
+      'take the kids away',
+      'take our kids',
+      'ruin you',
+      'destroy you',
+      'you will pay',
+      'worthless',
+      'piece of shit',
+      'piece of crap',
+    ];
+    for (final w in triggers) {
+      if (t.contains(w)) return true;
+    }
+    // Heavy shouting: long mostly-uppercase message.
+    final letters = text.replaceAll(RegExp(r'[^A-Za-z]'), '');
+    if (letters.length >= 24) {
+      final upper = letters.replaceAll(RegExp(r'[^A-Z]'), '').length;
+      if (upper / letters.length >= 0.72) return true;
+    }
+    return false;
+  }
+
+  /// Parent send path: Ryno only reviews when explicit concerning words appear.
+  Future<void> _attemptSend() async {
+    final text = controller.text.trim();
+    if ((text.isEmpty && _pendingAttachments.isEmpty) ||
+        sending ||
+        _toneClassifying) {
+      return;
+    }
+
+    // If a warning is already showing, send as written with the prior review.
+    if (showWarning && _pendingTone != null) {
+      await send();
+      return;
+    }
+
+    // Attachment-only / clean text — no Ryno interference.
+    if (text.isEmpty || !_hasExplicitToneTriggers(text)) {
+      await send();
+      return;
+    }
+
+    setState(() => _toneClassifying = true);
+    try {
+      final tone = await AiService.classifyCoParentMessage(text);
+      if (!mounted) return;
+      final warn = tone['warnBeforeSend'] == true ||
+          tone['legalFlag'] == 'hostile' ||
+          tone['legalFlag'] == 'non-compliant';
+      if (warn) {
+        setState(() {
+          _pendingTone = tone;
+          showWarning = true;
+          _toneClassifying = false;
+        });
+        return;
+      }
+      // Explicit words but classifier cleared — send without blocking.
+      setState(() {
+        _pendingTone = null;
+        showWarning = false;
+        _toneClassifying = false;
+      });
+      await send();
+    } catch (_) {
+      // Never block a parent from messaging if Ryno is unavailable.
+      if (!mounted) return;
+      setState(() => _toneClassifying = false);
+      await send();
+    }
+  }
+
   Future<void> send() async {
     final text = controller.text.trim();
-    if (text.isEmpty || sending || _toneClassifying) return;
+    final drafts = List<MessageAttachmentDraft>.from(_pendingAttachments);
+    if ((text.isEmpty && drafts.isEmpty) || sending) return;
 
     try {
       _requireUid();
@@ -237,55 +512,45 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
       return;
     }
 
-    if (_pendingTone == null) {
-      setState(() => _toneClassifying = true);
-      try {
-        final tone = await AiService.classifyCoParentMessage(text);
-        if (!mounted) return;
-        if (tone['warnBeforeSend'] == true) {
-          setState(() {
-            _toneClassifying = false;
-            showWarning = true;
-            _pendingTone = tone;
-          });
-          return;
-        }
-        _pendingTone = tone;
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _toneClassifying = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AiService.userFacingMessage(e))),
-        );
-        return;
-      }
-      if (!mounted) return;
-      setState(() => _toneClassifying = false);
-    }
+    final members = context.read<CaseContext>().memberIds;
+    final toneForSend = _pendingTone;
 
-    setState(() => sending = true);
-    try {
-      await CaseMessagingService.updateTypingState(
+    // Instant composer unlock — like SMS. Firestore snapshot paints the bubble.
+    controller.clear();
+    setState(() {
+      sending = true;
+      showWarning = false;
+      _pendingTone = null;
+      _toneClassifying = false;
+      _pendingAttachments.clear();
+    });
+    _scrollToLatest();
+
+    unawaited(
+      CaseMessagingService.updateTypingState(
         caseId: widget.caseId,
         conversationId: widget.conversationId,
         isTyping: false,
-      );
+      ),
+    );
+
+    try {
       await CaseMessagingService.sendTextMessage(
         caseId: widget.caseId,
         conversationId: widget.conversationId,
         text: text,
-        toneClassification: _pendingTone,
+        attachmentDrafts: drafts.isEmpty ? null : drafts,
+        toneClassification: toneForSend,
+        knownMemberIds: members.isEmpty ? null : members,
       );
-      controller.clear();
-      _pendingTone = null;
-      showWarning = false;
-      _scrollToLatest();
     } catch (e, st) {
       if (kDebugMode) {
         debugPrint('Send message failed: $e');
       }
       if (!mounted) return;
-      _pendingTone = null;
+      // Restore draft so the user can retry without retyping.
+      controller.text = text;
+      setState(() => _pendingAttachments.addAll(drafts));
       _showSendError(e, st);
     }
     if (!mounted) return;
@@ -293,34 +558,7 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
   }
 
   Future<void> _sendDespiteWarning() async {
-    final text = controller.text.trim();
-    if (text.isEmpty || sending || _pendingTone == null) return;
-    setState(() {
-      showWarning = false;
-      sending = true;
-    });
-    try {
-      await CaseMessagingService.updateTypingState(
-        caseId: widget.caseId,
-        conversationId: widget.conversationId,
-        isTyping: false,
-      );
-      await CaseMessagingService.sendTextMessage(
-        caseId: widget.caseId,
-        conversationId: widget.conversationId,
-        text: text,
-        toneClassification: _pendingTone,
-      );
-      controller.clear();
-      _pendingTone = null;
-      _scrollToLatest();
-    } catch (e, st) {
-      if (!mounted) return;
-      _pendingTone = null;
-      _showSendError(e, st);
-    }
-    if (!mounted) return;
-    setState(() => sending = false);
+    await send();
   }
 
   void _applyToneSuggestion() {
@@ -368,13 +606,22 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
         since: since,
         flaggedOnly: flaggedOnly,
       );
-      final entries = _pdfEntries(docs);
+      final entries = await _pdfEntries(docs);
       final label = DateFormat('MM/dd/yyyy HH:mm').format(DateTime.now());
-      await CourtPdfService.generateCommunicationLog(
+      final bytes = await CourtPdfService.buildCommunicationLogBytes(
         conversationTitle: widget.title,
         generatedAtLabel: label,
         entries: entries,
         caseId: widget.caseId,
+      );
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PDFPreviewScreen(
+            initialBytes: bytes,
+            title: 'Communication log',
+          ),
+        ),
       );
       if (session.isAttorney) {
         await CounselAccessPolicy.recordExportCompleted();
@@ -529,7 +776,7 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Court summary (AI)',
+                      'Court summary (Ryno)',
                       style: PLDesign.sectionTitle.copyWith(fontSize: 18),
                     ),
                     const SizedBox(height: 6),
@@ -721,17 +968,32 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
     }
   }
 
-  List<Map<String, String>> _pdfEntries(List<QueryDocumentSnapshot> docs) {
+  Future<List<Map<String, String>>> _pdfEntries(
+    List<QueryDocumentSnapshot> docs,
+  ) async {
+    final senderIds = <String>{};
+    for (final d in docs) {
+      final m = d.data() as Map<String, dynamic>;
+      final sid = (m['senderId'] ?? '').toString().trim();
+      if (sid.isNotEmpty) senderIds.add(sid);
+    }
+    final actors = await TimelineActor.loadMany(senderIds);
     final out = <Map<String, String>>[];
     for (final d in docs) {
       final m = d.data() as Map<String, dynamic>;
       final ts = _createdAt(m);
-      final time = ts != null ? DateFormat('MMMM d, yyyy').format(ts.toDate()) : '—';
-      final senderId = (m['senderId'] ?? '').toString();
+      final time =
+          ts != null ? DateFormat('MMMM d, yyyy').format(ts.toDate()) : '—';
+      final senderId = (m['senderId'] ?? '').toString().trim();
+      final actor = actors[senderId];
+      final senderLabel = actor == null
+          ? 'Participant'
+          : '${actor.fullName} (${actor.roleLabel})';
       final body = _body(m);
       out.add({
         'date': time,
         'senderId': senderId.isEmpty ? 'unknown' : senderId,
+        'senderName': senderLabel,
         'message': body,
       });
     }
@@ -895,7 +1157,27 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _bubble(QueryDocumentSnapshot doc, {required bool readOnly}) {
+  String _senderLabel(Map<String, dynamic> m) {
+    final sid = (m['senderId'] ?? '').toString().trim();
+    if (sid.isEmpty) return 'Participant';
+    final cached = _senderNames[sid];
+    if (cached != null && cached.isNotEmpty) return cached;
+    // Kick off resolve once; bubble rebuilds when cache fills.
+    if (!_senderNames.containsKey(sid)) {
+      _senderNames[sid] = '';
+      CounselDisplayNames.resolve(sid, fallback: 'Co-parent').then((name) {
+        if (!mounted) return;
+        setState(() => _senderNames[sid] = name);
+      });
+    }
+    return 'Co-parent';
+  }
+
+  Widget _bubble(
+    QueryDocumentSnapshot doc, {
+    required bool readOnly,
+    bool highlighted = false,
+  }) {
     final m = doc.data() as Map<String, dynamic>;
     final mine = m['senderId'] == _uid;
     final risk = _hasRisk(m);
@@ -924,6 +1206,9 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
               bottomLeft: const Radius.circular(18),
               bottomRight: const Radius.circular(4),
             ),
+            border: highlighted
+                ? Border.all(color: PLDesign.warning, width: 2)
+                : null,
             boxShadow: [
               BoxShadow(
                 color: PLDesign.primary.withValues(alpha: 0.35),
@@ -940,7 +1225,10 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
               bottomRight: const Radius.circular(18),
               bottomLeft: const Radius.circular(4),
             ),
-            border: Border.all(color: PLDesign.border),
+            border: Border.all(
+              color: highlighted ? PLDesign.warning : PLDesign.border,
+              width: highlighted ? 2 : 1,
+            ),
             boxShadow: PLDesign.softShadow,
           );
 
@@ -967,6 +1255,19 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
             crossAxisAlignment:
                 mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
+              if (!mine) ...[
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 4),
+                  child: Text(
+                    _senderLabel(m),
+                    style: PLDesign.caption.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: PLDesign.textMuted,
+                    ),
+                  ),
+                ),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: bubbleDecoration,
@@ -1072,14 +1373,16 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                           ],
                         ),
                       ),
-                    Text(
-                      _body(m),
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: 15,
-                        height: 1.4,
+                    if (_body(m).trim().isNotEmpty)
+                      Text(
+                        _body(m),
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 15,
+                          height: 1.4,
+                        ),
                       ),
-                    ),
+                    ..._attachmentWidgets(m, fg),
                     if (tags.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       Wrap(
@@ -1425,7 +1728,7 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                                 const SizedBox(width: 8),
                                 const Expanded(
                                   child: Text(
-                                    'AI review: this message may escalate conflict. You can use the suggested wording or send as written.',
+                                    'This message includes language that may escalate conflict. You can revise it, use the suggested wording, or send as written.',
                                   ),
                                 ),
                               ],
@@ -1479,15 +1782,25 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                                 ),
                               ),
                             )
-                          : ListView.builder(
-                              controller: _scrollController,
-                              reverse: true,
-                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-                              itemCount: displayDocs.length,
-                              itemBuilder: (_, i) => _bubble(
-                                displayDocs[i],
-                                readOnly: isAttorney,
-                              ),
+                          : Builder(
+                              builder: (context) {
+                                _maybeScrollToHighlight(displayDocs);
+                                return ListView.builder(
+                                  controller: _scrollController,
+                                  reverse: true,
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                                  itemCount: displayDocs.length,
+                                  itemBuilder: (_, i) => _bubble(
+                                    displayDocs[i],
+                                    readOnly: isAttorney,
+                                    highlighted: widget.highlightMessageId !=
+                                            null &&
+                                        displayDocs[i].id ==
+                                            widget.highlightMessageId,
+                                  ),
+                                );
+                              },
                             ),
                     ),
                       ],
@@ -1535,9 +1848,38 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                         ),
                       ],
                       const SizedBox(height: 10),
+                      if (_pendingAttachments.isNotEmpty) ...[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (var i = 0; i < _pendingAttachments.length; i++)
+                              InputChip(
+                                label: Text(
+                                  _pendingAttachments[i].fileName,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onDeleted: sending
+                                    ? null
+                                    : () => setState(
+                                          () => _pendingAttachments.removeAt(i),
+                                        ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          IconButton(
+                            tooltip: 'Attach photo or PDF',
+                            onPressed: (sending || _toneClassifying)
+                                ? null
+                                : _showAttachSheet,
+                            icon: const Icon(Icons.attach_file_rounded),
+                            color: PLDesign.primary,
+                          ),
                           Expanded(
                             child: TextField(
                               controller: controller,
@@ -1552,7 +1894,7 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                                   const SpellCheckConfiguration(),
                               onSubmitted: (sending || _toneClassifying)
                                   ? null
-                                  : (_) => send(),
+                                  : (_) => _attemptSend(),
                               style: const TextStyle(color: PLDesign.textPrimary),
                               decoration: InputDecoration(
                                 hintText:
@@ -1590,7 +1932,9 @@ class _ConversationThreadScreenState extends State<ConversationThreadScreen> {
                             color: PLDesign.primary,
                             borderRadius: BorderRadius.circular(14),
                             child: InkWell(
-                              onTap: (sending || _toneClassifying) ? null : send,
+                              onTap: (sending || _toneClassifying)
+                                  ? null
+                                  : _attemptSend,
                               borderRadius: BorderRadius.circular(14),
                               child: Padding(
                                 padding: const EdgeInsets.all(12),

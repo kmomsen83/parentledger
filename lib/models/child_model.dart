@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../utils/child_age.dart';
+
 class ChildModel {
   final String id;
   final String name;
@@ -10,6 +12,12 @@ class ChildModel {
   final String? grade;
   final String? activities;
   final String? medicalNotes;
+  final String? allergies;
+  final String? medications;
+  final String? pediatrician;
+  final String? insuranceInfo;
+  final String? emergencyContacts;
+  final String? schoolContact;
   final String? photoUrl;
 
   /// Shared family portrait URL (all case members). Preferred over [photoUrl].
@@ -35,6 +43,12 @@ class ChildModel {
     this.grade,
     this.activities,
     this.medicalNotes,
+    this.allergies,
+    this.medications,
+    this.pediatrician,
+    this.insuranceInfo,
+    this.emergencyContacts,
+    this.schoolContact,
     this.photoUrl,
     this.childPhotoUrl,
     this.childPhotoUrls = const [],
@@ -59,6 +73,12 @@ class ChildModel {
       grade: _stringField(data["grade"]),
       activities: _activitiesField(data["activities"]),
       medicalNotes: _stringField(data["medicalNotes"]),
+      allergies: _stringField(data["allergies"]),
+      medications: _stringField(data["medications"]),
+      pediatrician: _stringField(data["pediatrician"]),
+      insuranceInfo: _stringField(data["insuranceInfo"]),
+      emergencyContacts: _stringField(data["emergencyContacts"]),
+      schoolContact: _stringField(data["schoolContact"]),
       photoUrl: data["photoUrl"],
       childPhotoUrl: _stringField(data["childPhotoUrl"]),
       childPhotoUrls: _stringListField(data["childPhotoUrls"]),
@@ -83,6 +103,12 @@ class ChildModel {
       grade: _stringField(data["grade"]),
       activities: _activitiesField(data["activities"]),
       medicalNotes: _stringField(data["medicalNotes"]),
+      allergies: _stringField(data["allergies"]),
+      medications: _stringField(data["medications"]),
+      pediatrician: _stringField(data["pediatrician"]),
+      insuranceInfo: _stringField(data["insuranceInfo"]),
+      emergencyContacts: _stringField(data["emergencyContacts"]),
+      schoolContact: _stringField(data["schoolContact"]),
       photoUrl: data["photoUrl"],
       childPhotoUrl: _stringField(data["childPhotoUrl"]),
       childPhotoUrls: _stringListField(data["childPhotoUrls"]),
@@ -130,19 +156,7 @@ class ChildModel {
   }
 
   /// 🔥 COMPUTED AGE (NEVER STORE AGE)
-  int? get age {
-    if (dob == null) return null;
-
-    final now = DateTime.now();
-    int years = now.year - dob!.year;
-
-    if (now.month < dob!.month ||
-        (now.month == dob!.month && now.day < dob!.day)) {
-      years--;
-    }
-
-    return years;
-  }
+  int? get age => ageFromDob(dob);
 
   /// 🔥 CLEAN DISPLAY (UI READY)
   String get displayAge {
@@ -198,6 +212,12 @@ class ChildModel {
     if (grade != null) map["grade"] = grade;
     if (activities != null) map["activities"] = activities;
     if (medicalNotes != null) map["medicalNotes"] = medicalNotes;
+    if (allergies != null) map["allergies"] = allergies;
+    if (medications != null) map["medications"] = medications;
+    if (pediatrician != null) map["pediatrician"] = pediatrician;
+    if (insuranceInfo != null) map["insuranceInfo"] = insuranceInfo;
+    if (emergencyContacts != null) map["emergencyContacts"] = emergencyContacts;
+    if (schoolContact != null) map["schoolContact"] = schoolContact;
     if (photoUrl != null) map["photoUrl"] = photoUrl;
     if (childPhotoUrl != null) map["childPhotoUrl"] = childPhotoUrl;
 
@@ -213,6 +233,12 @@ class ChildModel {
     String? grade,
     String? activities,
     String? medicalNotes,
+    String? allergies,
+    String? medications,
+    String? pediatrician,
+    String? insuranceInfo,
+    String? emergencyContacts,
+    String? schoolContact,
     String? photoUrl,
     String? childPhotoUrl,
     List<String>? childPhotoUrls,
@@ -229,6 +255,12 @@ class ChildModel {
       grade: grade ?? this.grade,
       activities: activities ?? this.activities,
       medicalNotes: medicalNotes ?? this.medicalNotes,
+      allergies: allergies ?? this.allergies,
+      medications: medications ?? this.medications,
+      pediatrician: pediatrician ?? this.pediatrician,
+      insuranceInfo: insuranceInfo ?? this.insuranceInfo,
+      emergencyContacts: emergencyContacts ?? this.emergencyContacts,
+      schoolContact: schoolContact ?? this.schoolContact,
       photoUrl: photoUrl ?? this.photoUrl,
       childPhotoUrl: childPhotoUrl ?? this.childPhotoUrl,
       childPhotoUrls: childPhotoUrls ?? this.childPhotoUrls,

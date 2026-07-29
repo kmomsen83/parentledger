@@ -1,5 +1,5 @@
 /**
- * Generates ParentLedger web favicon + PWA icons from lib/assets/emblem.svg.
+ * Generates ParentLedger web favicon + PWA icons from lib/assets/app_icon.png.
  * Run: node scripts/generate-web-icons.mjs
  */
 import fs from "node:fs";
@@ -9,44 +9,92 @@ import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const emblemSvg = path.join(root, "lib", "assets", "emblem.svg");
+const appIcon = path.join(root, "lib", "assets", "app_icon.png");
 const webDir = path.join(root, "web");
 const iconsDir = path.join(webDir, "icons");
 const publicDir = path.join(root, "public");
 
-const THEME = "#1f4f9e";
+const THEME = { r: 15, g: 40, b: 90, alpha: 1 };
 
 fs.mkdirSync(iconsDir, { recursive: true });
 
-/** Renders the emblem centered on a square canvas (maskable icons need padding). */
+if (!fs.existsSync(appIcon)) {
+  throw new Error(`Missing ${path.relative(root, appIcon)}`);
+}
+
 async function renderIcon(size, { maskable = false } = {}) {
-  const pad = maskable ? Math.round(size * 0.12) : Math.round(size * 0.06);
+  if (!maskable) {
+    return sharp(appIcon)
+      .resize(size, size, { fit: "cover" })
+      .png()
+      .toBuffer();
+  }
+
+  const pad = Math.round(size * 0.1);
   const inner = size - pad * 2;
-  const emblem = await sharp(emblemSvg)
-    .resize(inner, inner, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
+  const icon = await sharp(appIcon)
+    .resize(inner, inner, { fit: "cover" })
     .png()
     .toBuffer();
 
-  const bg = maskable ? THEME : { r: 0, g: 0, b: 0, alpha: 0 };
   return sharp({
     create: {
       width: size,
       height: size,
       channels: 4,
-      background: bg,
+      background: THEME,
     },
   })
-    .composite([{ input: emblem, gravity: "centre" }])
+    .composite([{ input: icon, gravity: "centre" }])
     .png()
     .toBuffer();
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Writes via a temp file + rename, retrying the swap. On Windows the icon
+ * files are routinely held open by Explorer thumbnails, the search indexer, or
+ * antivirus, which used to fail the hosting predeploy build outright.
+ * Byte-identical output is skipped so an unchanged icon can never block a deploy.
+ */
 async function writePng(dest, buf) {
-  await sharp(buf).png().toFile(dest);
-  console.log("wrote", path.relative(root, dest));
+  const out = await sharp(buf).png().toBuffer();
+  const rel = path.relative(root, dest);
+
+  if (fs.existsSync(dest)) {
+    try {
+      if (fs.readFileSync(dest).equals(out)) {
+        console.log("unchanged", rel);
+        return;
+      }
+    } catch {
+      // Unreadable target: fall through and try to replace it.
+    }
+  }
+
+  const tmp = `${dest}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, out);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fs.rmSync(dest, { force: true });
+      fs.renameSync(tmp, dest);
+      break;
+    } catch (err) {
+      if (attempt >= 6) {
+        fs.rmSync(tmp, { force: true });
+        throw new Error(
+          `Could not replace ${rel} after ${attempt} attempts — another ` +
+            `process is holding the file open. (${err.code ?? err.message})`
+        );
+      }
+      await sleep(200 * attempt);
+    }
+  }
+  console.log("wrote", rel);
 }
 
-const favicon = await renderIcon(32);
+const favicon = await renderIcon(64);
 await writePng(path.join(webDir, "favicon.png"), favicon);
 
 for (const size of [192, 512]) {
@@ -57,6 +105,10 @@ for (const size of [192, 512]) {
   );
 }
 
-// Static marketing pages can reuse the same favicon.
 await writePng(path.join(publicDir, "favicon.png"), favicon);
+
+const brandIcon = await renderIcon(180);
+await writePng(path.join(publicDir, "brand-icon.png"), brandIcon);
+await writePng(path.join(webDir, "brand-icon.png"), brandIcon);
+
 console.log("Done.");

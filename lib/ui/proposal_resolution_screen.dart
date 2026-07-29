@@ -1,13 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
-
 import '../design/design.dart';
 import '../models/negotiation_proposal.dart';
 import '../services/proposal_pdf_service.dart';
 import '../services/proposal_service.dart';
 import '../services/timeline_actor_resolver.dart';
+import 'pdf_preview_screen.dart';
 import 'widgets/proposal_data_compare.dart';
 
 class ProposalResolutionScreen extends StatefulWidget {
@@ -46,10 +45,13 @@ class _ProposalResolutionScreenState extends State<ProposalResolutionScreen> {
         messagesOldestFirst: messages,
       );
       if (!mounted) return;
-      await Printing.sharePdf(
-        bytes: pdf,
-        filename:
-            'ParentLedger_proposal_${p.id}_${DateFormat('yyyyMMdd').format(DateTime.now())}.pdf',
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PDFPreviewScreen(
+            initialBytes: pdf,
+            title: 'Negotiation record',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;

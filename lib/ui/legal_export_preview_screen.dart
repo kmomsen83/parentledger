@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:parentledger/l10n/context_l10n.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
+import 'package:parentledger/services/case_court_caption_service.dart';
 import 'package:parentledger/services/legal_case_report_pdf_service.dart';
 
 import 'package:parentledger/design/design.dart';
 import 'package:parentledger/models/legal_export_models.dart';
+import 'package:parentledger/ui/pdf_preview_screen.dart';
 import 'package:parentledger/ui/widgets/court_document_send_sheet.dart';
 
 class LegalExportPreviewScreen extends StatefulWidget {
@@ -27,7 +28,43 @@ class LegalExportPreviewScreen extends StatefulWidget {
 }
 
 class _LegalExportPreviewScreenState extends State<LegalExportPreviewScreen> {
-  final DateFormat _date = DateFormat("MMMM d, yyyy • HH:mm");
+  final DateFormat _date = DateFormat("MMMM d, yyyy · HH:mm");
+  CaseCourtCaption _caption = const CaseCourtCaption();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCaption();
+  }
+
+  Future<void> _loadCaption() async {
+    try {
+      final cap = await CaseCourtCaptionService.fetch(widget.document.caseId);
+      if (!mounted) return;
+      setState(() => _caption = cap);
+    } catch (_) {}
+  }
+
+  String get _caseLabel {
+    if (_caption.hasCourtCaseNumber) {
+      return 'Court case no.: ${_caption.courtCaseNumber}';
+    }
+    return 'Court case no.: Not set';
+  }
+
+  String? _safeMeta(String? raw) {
+    if (raw == null) return null;
+    final s = raw.trim();
+    if (s.isEmpty) return null;
+    final lower = s.toLowerCase();
+    if (lower.contains('firestore') ||
+        lower.contains('firebase') ||
+        lower.contains('token') ||
+        lower.startsWith('{')) {
+      return null;
+    }
+    return s;
+  }
 
   String formatHeader(String raw) {
     try {
@@ -48,7 +85,13 @@ class _LegalExportPreviewScreenState extends State<LegalExportPreviewScreen> {
     final buffer = StringBuffer();
 
     buffer.writeln(widget.document.title);
-    buffer.writeln("Case ID: ${widget.document.caseId}");
+    buffer.writeln(_caseLabel);
+    if (_caption.courtCaption.trim().isNotEmpty) {
+      buffer.writeln('Caption: ${_caption.courtCaption.trim()}');
+    }
+    if (_caption.courtVenue.trim().isNotEmpty) {
+      buffer.writeln('Venue: ${_caption.courtVenue.trim()}');
+    }
     buffer.writeln(
       "Generated: ${_date.format(widget.document.generatedAt)}",
     );
@@ -62,8 +105,9 @@ class _LegalExportPreviewScreenState extends State<LegalExportPreviewScreen> {
           "${_date.format(e.timestamp)} - ${e.title}: ${e.description}",
         );
 
-        if (e.metadata != null) {
-          buffer.writeln("(${e.metadata})");
+        final meta = _safeMeta(e.metadata);
+        if (meta != null) {
+          buffer.writeln("($meta)");
         }
       }
 
@@ -118,11 +162,18 @@ class _LegalExportPreviewScreenState extends State<LegalExportPreviewScreen> {
   }
 
   Future<void> exportPDF() async {
-    final caseId = widget.document.caseId;
-    final bytes = await LegalCaseReportPdfService.buildPdfBytes(caseId);
-    if (!context.mounted) return;
-    await Printing.layoutPdf(
-      onLayout: (format) async => bytes,
+    // Prefer the court-grade chronological report (no Firestore IDs / raw meta).
+    final bytes = await LegalCaseReportPdfService.buildPdfBytes(
+      widget.document.caseId,
+    );
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PDFPreviewScreen(
+          initialBytes: bytes,
+          title: widget.document.title,
+        ),
+      ),
     );
   }
 
@@ -151,9 +202,9 @@ class _LegalExportPreviewScreenState extends State<LegalExportPreviewScreen> {
             e.description,
             style: PLDesign.legalBody.copyWith(fontSize: 14),
           ),
-          if (e.metadata != null)
+          if (_safeMeta(e.metadata) != null)
             Text(
-              e.metadata!,
+              _safeMeta(e.metadata)!,
               style: const TextStyle(
                 fontSize: 12,
                 color: PLDesign.info,
@@ -242,9 +293,19 @@ class _LegalExportPreviewScreenState extends State<LegalExportPreviewScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Case ID: ${doc.caseId}',
+                              _caseLabel,
                               style: PLDesign.body,
                             ),
+                            if (_caption.courtCaption.trim().isNotEmpty)
+                              Text(
+                                'Caption: ${_caption.courtCaption.trim()}',
+                                style: PLDesign.body,
+                              ),
+                            if (_caption.courtVenue.trim().isNotEmpty)
+                              Text(
+                                'Venue: ${_caption.courtVenue.trim()}',
+                                style: PLDesign.body,
+                              ),
                             Text(
                               'Generated: ${_date.format(doc.generatedAt)}',
                               style: PLDesign.body,

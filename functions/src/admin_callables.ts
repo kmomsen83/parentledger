@@ -96,6 +96,7 @@ function userSummary(
     uid,
     firstName: d["firstName"] ?? null,
     lastName: d["lastName"] ?? null,
+    fullName: d["fullName"] ?? null,
     email: d["email"] ?? null,
     phone: d["phone"] ?? null,
     role: d["role"] ?? "parent",
@@ -111,9 +112,34 @@ function userSummary(
     hasCoParent: d["hasCoParent"] === true,
     freeTrialUsed: d["freeTrialUsed"] === true,
     adminGrantNote: d["adminGrantNote"] ?? null,
+    entitlementFlags: d["entitlementFlags"] ?? null,
+    organizationId: d["organizationId"] ?? null,
+    rcLastEventType: d["rcLastEventType"] ?? null,
+    rcLastEventId: d["rcLastEventId"] ?? null,
+    fcmTokenCount: Array.isArray(d["fcmTokens"])
+      ? (d["fcmTokens"] as unknown[]).filter((t) => String(t ?? "").trim().length > 10)
+          .length
+      : 0,
+    fcmPlatform: d["fcmPlatform"] ?? null,
+    fcmTokenUpdatedAt: d["fcmTokenUpdatedAt"] ?? null,
     caseId: d["caseId"] ?? null,
     createdAt: d["createdAt"] ?? null,
     updatedAt: d["updatedAt"] ?? null,
+    // Attorney verification / firm fields (harmless for parents; null when absent).
+    firmName: d["firmName"] ?? null,
+    workEmail: d["workEmail"] ?? d["attorneyEmail"] ?? null,
+    workPhone: d["workPhone"] ?? null,
+    officeAddress: d["officeAddress"] ?? d["address"] ?? d["firmAddress"] ?? null,
+    barNumber: d["barNumber"] ?? null,
+    barState: d["barState"] ?? d["jurisdiction"] ?? null,
+    barStatus: d["barStatus"] ?? null,
+    jurisdictionStates: d["jurisdictionStates"] ?? null,
+    verificationStatus: d["verificationStatus"] ?? null,
+    verificationSubmittedAt: d["verificationSubmittedAt"] ?? null,
+    verificationReviewedAt: d["verificationReviewedAt"] ?? null,
+    verificationReviewedBy: d["verificationReviewedBy"] ?? null,
+    verificationNotes: d["verificationNotes"] ?? null,
+    accountStatus: d["accountStatus"] ?? null,
   };
 }
 
@@ -451,13 +477,58 @@ async function resolveAttorneyClientCases(
     rows.push({
       caseId,
       status: d["status"] ?? "active",
+      accessStatus: d["accessStatus"] ?? d["status"] ?? "active",
       linkedAt: d["linkedAt"] ?? null,
+      clientUserId: d["clientUserId"] ?? null,
+      invitationId: d["invitationId"] ?? null,
       clients: coParents,
     });
   }
 
   return rows;
 }
+
+async function resolveAttorneyClientInvitations(
+  attorneyUid: string
+): Promise<Record<string, unknown>[]> {
+  const snap = await db
+    .collection("attorneyClientInvitations")
+    .where("attorneyUserId", "==", attorneyUid)
+    .orderBy("createdAt", "desc")
+    .limit(40)
+    .get();
+  return snap.docs.map((doc) => {
+    const d = doc.data() as Record<string, unknown>;
+    return {
+      invitationId: doc.id,
+      accessStatus: d["accessStatus"] ?? null,
+      intendedClientEmail: d["intendedClientEmail"] ?? null,
+      intendedClientPhone: d["intendedClientPhone"] ?? null,
+      clientUserId: d["clientUserId"] ?? null,
+      familyId: d["familyId"] ?? null,
+      caseDisplayName: d["caseDisplayName"] ?? null,
+      createdAt: d["createdAt"] ?? null,
+      respondedAt: d["respondedAt"] ?? null,
+    };
+  });
+}
+
+const DEFAULT_ATTORNEY_PERMISSIONS = [
+  "viewMessages",
+  "viewExpenses",
+  "viewReceipts",
+  "viewPayments",
+  "viewCalendar",
+  "viewExchanges",
+  "viewDocuments",
+  "viewProposals",
+  "viewChildProfiles",
+  "useAiSearch",
+  "createLegalExports",
+  "bookmarkEvidence",
+  "addPrivateNotes",
+  "receiveCaseNotifications",
+];
 
 /** Full user profile for admin detail panel. */
 export const adminGetUser = onCall(async (request) => {
@@ -522,8 +593,15 @@ export const adminGetUser = onCall(async (request) => {
   const attorneys = [...attorneyByUid.values()];
   let attorneyClientCases: Record<string, unknown>[] = [];
 
+  let attorneyClientInvitations: Record<string, unknown>[] = [];
   if (userRole === "attorney") {
     attorneyClientCases = await resolveAttorneyClientCases(targetUid);
+    try {
+      attorneyClientInvitations = await resolveAttorneyClientInvitations(targetUid);
+    } catch (e) {
+      console.error("resolveAttorneyClientInvitations", e);
+      attorneyClientInvitations = [];
+    }
   }
 
   const caseMembers = [...coParents, ...attorneys];
@@ -542,6 +620,7 @@ export const adminGetUser = onCall(async (request) => {
       attorneys,
       pendingInvites,
       attorneyClientCases,
+      attorneyClientInvitations,
       linkedCases,
       isSoloParent: resolvedCaseIds.length > 0 && coParents.length === 0,
     },
@@ -629,32 +708,216 @@ export const adminGrantFreeMonth = onCall(async (request) => {
   return { ok: true, premiumExpiresAt: expiresMs };
 });
 
-/** Ensure counsel / attorney_pro tier and flags. */
+/** Ensure Counsel Pro (complimentary attorney_pro) tier and flags. */
 export const adminGrantAttorneyPro = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const targetUid = trimQuery(request.data?.uid, 128);
+  const note = trimQuery(request.data?.note, 500);
+  const firmName = trimQuery(request.data?.firmName, 160);
+  const provisionFirm = request.data?.provisionFirm === true;
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "uid is required.");
+  }
+  const { ref, data } = await loadUserOrThrow(targetUid);
+
+  const patch: Record<string, unknown> = {
+    role: "attorney",
+    accountType: "attorney",
+    subscriptionTier: "attorney_pro",
+    subscriptionStatus: "active",
+    accessLevel: "attorney",
+    isPremium: false,
+    premiumSource: FieldValue.delete(),
+    premiumExpiresAt: FieldValue.delete(),
+    entitlementFlags: COUNSEL_FLAGS,
+    adminGrantNote: note || null,
+    // Admin-granted counsel is treated as verified for portal continuity.
+    verificationStatus: "approved",
+    barStatus: "active",
+    accountStatus: "active",
+    verificationReviewedAt: FieldValue.serverTimestamp(),
+    verificationReviewedBy: adminUid,
+    verificationNotes: note || "Approved via adminGrantAttorneyPro (Counsel Pro)",
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  if (firmName) {
+    patch["firmName"] = firmName;
+  }
+
+  await ref.set(patch, { merge: true });
+
+  let organizationId = String(data["organizationId"] ?? "").trim();
+  let firmCreated = false;
+  if ((provisionFirm || firmName) && !organizationId) {
+    const orgRef = db.collection("attorneyOrganizations").doc();
+    organizationId = orgRef.id;
+    const displayName =
+      firmName ||
+      String(data["firmName"] ?? "").trim() ||
+      "My firm";
+    const batch = db.batch();
+    batch.set(orgRef, {
+      organizationId,
+      displayName,
+      createdByUserId: targetUid,
+      status: "active",
+      schemaVersion: 1,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    batch.set(orgRef.collection("members").doc(targetUid), {
+      userId: targetUid,
+      organizationId,
+      role: "firm_admin",
+      status: "active",
+      teamPermissions: [],
+      displayName:
+        [data["firstName"], data["lastName"]].map((x) => String(x ?? "").trim()).filter(Boolean).join(" ") ||
+        String(data["displayName"] ?? "").trim() ||
+        "Counsel",
+      email: String(data["email"] ?? "").trim().toLowerCase() || null,
+      schemaVersion: 1,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    batch.set(
+      ref,
+      {
+        organizationId,
+        firmName: displayName,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
+    firmCreated = true;
+  }
+
+  await writeAdminAudit(adminUid, "grant_attorney_pro", targetUid, {
+    note,
+    organizationId: organizationId || null,
+    firmCreated,
+  });
+  return {
+    ok: true,
+    product: "Counsel Pro",
+    billing: "complimentary",
+    organizationId: organizationId || null,
+    firmCreated,
+  };
+});
+
+/**
+ * Demote Counsel Pro attorney back to a free parent account.
+ * Does not delete linked matter access docs — revoke case links separately if needed.
+ */
+export const adminRevokeCounsel = onCall(async (request) => {
   const adminUid = requireAdminUid(request);
   const targetUid = trimQuery(request.data?.uid, 128);
   const note = trimQuery(request.data?.note, 500);
   if (!targetUid) {
     throw new HttpsError("invalid-argument", "uid is required.");
   }
-  const { ref } = await loadUserOrThrow(targetUid);
+  const { ref, data } = await loadUserOrThrow(targetUid);
+  const role = String(data["role"] ?? "parent").trim().toLowerCase();
+  if (role !== "attorney") {
+    throw new HttpsError(
+      "failed-precondition",
+      "User is not an attorney / Counsel Pro account."
+    );
+  }
 
   await ref.set(
     {
-      role: "attorney",
-      accountType: "attorney",
-      subscriptionTier: "attorney_pro",
-      subscriptionStatus: "active",
-      accessLevel: "attorney",
+      role: "parent",
+      accountType: "parent",
+      subscriptionTier: "free",
+      subscriptionStatus: "none",
+      accessLevel: "free",
       isPremium: false,
       premiumSource: FieldValue.delete(),
-      entitlementFlags: COUNSEL_FLAGS,
-      adminGrantNote: note || null,
+      premiumExpiresAt: FieldValue.delete(),
+      entitlementFlags: PARENT_FREE_FLAGS,
+      verificationStatus: "notSubmitted",
+      accountStatus: "active",
+      adminRevokeNote: note || null,
+      premiumUpdatedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }
   );
-  await writeAdminAudit(adminUid, "grant_attorney_pro", targetUid, { note });
+  await writeAdminAudit(adminUid, "revoke_counsel", targetUid, { note });
+  return { ok: true, role: "parent", product: "ParentLedger Free" };
+});
+
+/** Clear freeTrialUsed so the parent can receive the signup intro month again. */
+export const adminResetFreeTrial = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const targetUid = trimQuery(request.data?.uid, 128);
+  const note = trimQuery(request.data?.note, 500);
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "uid is required.");
+  }
+  const { ref, data } = await loadUserOrThrow(targetUid);
+  const role = String(data["role"] ?? "parent").trim().toLowerCase();
+  if (role === "attorney") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Counsel accounts do not use the parent signup trial."
+    );
+  }
+  await ref.set(
+    {
+      freeTrialUsed: false,
+      adminGrantNote: note || data["adminGrantNote"] || null,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await writeAdminAudit(adminUid, "reset_free_trial", targetUid, { note });
+  return { ok: true };
+});
+
+/** Read appConfig/featureFlags for ops. */
+export const adminGetFeatureFlags = onCall(async (request) => {
+  requireAdminUid(request);
+  const snap = await db.collection("appConfig").doc("featureFlags").get();
+  const flags = (snap.data() ?? {}) as Record<string, unknown>;
+  return { flags, updatedAt: flags["updatedAt"] ?? null };
+});
+
+/** Merge boolean feature flag overrides into appConfig/featureFlags. */
+export const adminSetFeatureFlags = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const note = trimQuery(request.data?.note, 500);
+  const raw = request.data?.flags;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HttpsError("invalid-argument", "flags object is required.");
+  }
+  const updates: Record<string, unknown> = {
+    updatedAt: FieldValue.serverTimestamp(),
+    updatedBy: adminUid,
+  };
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const k = String(key || "").trim();
+    if (!k || k.length > 120) continue;
+    if (typeof value === "boolean") {
+      updates[k] = value;
+    }
+  }
+  // Safety: never allow production payments while sandbox is on.
+  if (updates["payments_sandbox_enabled"] === true) {
+    updates["payments_production_enabled"] = false;
+  }
+  if (updates["paymentsSandboxEnabled"] === true) {
+    updates["paymentsProductionEnabled"] = false;
+  }
+
+  await db.collection("appConfig").doc("featureFlags").set(updates, { merge: true });
+  await writeAdminAudit(adminUid, "set_feature_flags", "", {
+    note,
+    keys: Object.keys(updates).filter((k) => k !== "updatedAt" && k !== "updatedBy"),
+  });
   return { ok: true };
 });
 
@@ -821,18 +1084,33 @@ export const adminListRecentUsers = onCall(async (request) => {
 export const adminGetDashboardStats = onCall(async (request) => {
   requireAdminUid(request);
 
-  const [allSnap, parentsSnap, attorneysSnap, premiumSnap] = await Promise.all([
-    db.collection("users").count().get(),
-    db.collection("users").where("role", "==", "parent").count().get(),
-    db.collection("users").where("role", "==", "attorney").count().get(),
-    db.collection("users").where("isPremium", "==", true).count().get(),
-  ]);
+  const [allSnap, parentsSnap, attorneysSnap, premiumSnap, counselSnap, pendingVerifySnap] =
+    await Promise.all([
+      db.collection("users").count().get(),
+      db.collection("users").where("role", "==", "parent").count().get(),
+      db.collection("users").where("role", "==", "attorney").count().get(),
+      db.collection("users").where("isPremium", "==", true).count().get(),
+      db
+        .collection("users")
+        .where("subscriptionTier", "==", "attorney_pro")
+        .count()
+        .get(),
+      db
+        .collection("users")
+        .where("role", "==", "attorney")
+        .where("verificationStatus", "==", "pending")
+        .count()
+        .get(),
+    ]);
 
   return {
     totalUsers: allSnap.data().count,
     parentUsers: parentsSnap.data().count,
     attorneyUsers: attorneysSnap.data().count,
     premiumUsers: premiumSnap.data().count,
+    parentProUsers: premiumSnap.data().count,
+    counselProUsers: counselSnap.data().count,
+    pendingAttorneyVerifications: pendingVerifySnap.data().count,
   };
 });
 
@@ -978,7 +1256,7 @@ export const adminUpdateUserProfile = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "uid is required.");
   }
 
-  const { ref } = await loadUserOrThrow(targetUid);
+  const { ref, data } = await loadUserOrThrow(targetUid);
   const updates: Record<string, unknown> = {
     updatedAt: FieldValue.serverTimestamp(),
     adminProfileNote: note || null,
@@ -988,6 +1266,7 @@ export const adminUpdateUserProfile = onCall(async (request) => {
   const lastName = trimQuery(request.data?.lastName, 80);
   const email = trimQuery(request.data?.email, 200);
   const role = trimQuery(request.data?.role, 40).toLowerCase();
+  const prevRole = String(data["role"] ?? "parent").trim().toLowerCase();
 
   if (firstName) updates["firstName"] = firstName;
   if (lastName) updates["lastName"] = lastName;
@@ -995,12 +1274,31 @@ export const adminUpdateUserProfile = onCall(async (request) => {
   if (role === "parent" || role === "attorney") {
     updates["role"] = role;
     updates["accountType"] = role;
+    if (role === "attorney" && prevRole !== "attorney") {
+      updates["subscriptionTier"] = "attorney_pro";
+      updates["subscriptionStatus"] = "active";
+      updates["accessLevel"] = "attorney";
+      updates["isPremium"] = false;
+      updates["premiumSource"] = FieldValue.delete();
+      updates["premiumExpiresAt"] = FieldValue.delete();
+      updates["entitlementFlags"] = COUNSEL_FLAGS;
+    }
+    if (role === "parent" && prevRole === "attorney") {
+      updates["subscriptionTier"] = "free";
+      updates["subscriptionStatus"] = "none";
+      updates["accessLevel"] = "free";
+      updates["isPremium"] = false;
+      updates["premiumSource"] = FieldValue.delete();
+      updates["premiumExpiresAt"] = FieldValue.delete();
+      updates["entitlementFlags"] = PARENT_FREE_FLAGS;
+    }
   }
 
   await ref.set(updates, { merge: true });
   await writeAdminAudit(adminUid, "update_user_profile", targetUid, {
     note,
     fields: Object.keys(updates).filter((k) => k !== "updatedAt"),
+    roleChanged: role && role !== prevRole ? { from: prevRole, to: role } : null,
   });
   return { ok: true };
 });
@@ -1115,4 +1413,597 @@ export const adminListAuditLog = onCall(async (request) => {
     ...doc.data(),
   }));
   return { entries };
+});
+
+/** List attorney accounts, optionally filtered by verificationStatus. */
+export const adminListAttorneys = onCall(async (request) => {
+  requireAdminUid(request);
+  const verificationStatus = trimQuery(request.data?.verificationStatus, 40);
+  const limitRaw = request.data?.limit;
+  const limit =
+    typeof limitRaw === "number" && Number.isFinite(limitRaw)
+      ? Math.min(Math.max(Math.floor(limitRaw), 1), 100)
+      : 50;
+
+  let query = db.collection("users").where("role", "==", "attorney");
+
+  if (verificationStatus) {
+    query = query.where("verificationStatus", "==", verificationStatus) as typeof query;
+  }
+
+  const snap = await query.limit(limit).get();
+  const attorneys = snap.docs.map((doc) =>
+    userSummary(doc.id, doc.data() as Record<string, unknown>)
+  );
+  return { attorneys };
+});
+
+/** Pending attorney verification queue. */
+export const adminListPendingAttorneyVerifications = onCall(async (request) => {
+  requireAdminUid(request);
+  const limitRaw = request.data?.limit;
+  const limit =
+    typeof limitRaw === "number" && Number.isFinite(limitRaw)
+      ? Math.min(Math.max(Math.floor(limitRaw), 1), 100)
+      : 50;
+
+  const snap = await db
+    .collection("users")
+    .where("role", "==", "attorney")
+    .where("verificationStatus", "==", "pending")
+    .limit(limit)
+    .get();
+
+  const attorneys = snap.docs.map((doc) =>
+    userSummary(doc.id, doc.data() as Record<string, unknown>)
+  );
+  return { attorneys };
+});
+
+/**
+ * Admin links an attorney to a parent's case (support assist).
+ * Prefer client consent flows; use when both parties confirm off-platform.
+ */
+export const adminLinkAttorneyToCase = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const attorneyUid = trimQuery(request.data?.attorneyUid, 128);
+  const parentUid = trimQuery(request.data?.parentUid, 128);
+  let caseId = trimQuery(request.data?.caseId, 128);
+  const note = trimQuery(request.data?.note, 500);
+
+  if (!attorneyUid) {
+    throw new HttpsError("invalid-argument", "attorneyUid is required.");
+  }
+  if (!parentUid && !caseId) {
+    throw new HttpsError("invalid-argument", "parentUid or caseId is required.");
+  }
+
+  const attorney = await loadUserOrThrow(attorneyUid);
+  if (String(attorney.data["role"] ?? "").toLowerCase() !== "attorney") {
+    throw new HttpsError("failed-precondition", "Target user is not an attorney.");
+  }
+
+  let clientUserId = parentUid;
+  if (!caseId) {
+    const parent = await loadUserOrThrow(parentUid);
+    caseId = String(parent.data["caseId"] ?? "").trim();
+    if (!caseId) {
+      throw new HttpsError("failed-precondition", "Parent has no caseId.");
+    }
+  }
+  if (!clientUserId) {
+    // Resolve a parent participant on the case for consent metadata.
+    const caseSnap = await db.collection("cases").doc(caseId).get();
+    const members =
+      (caseSnap.data()?.["memberIds"] as string[] | undefined) ?? [];
+    for (const mid of members) {
+      const m = await db.collection("users").doc(mid).get();
+      const role = String(m.data()?.["role"] ?? "parent").toLowerCase();
+      if (role !== "attorney") {
+        clientUserId = mid;
+        break;
+      }
+    }
+  }
+  if (!clientUserId) {
+    throw new HttpsError("failed-precondition", "Could not resolve a parent on the case.");
+  }
+
+  const invitationId = `admin_link_${Date.now()}`;
+  const accessId = `${attorneyUid}_${caseId}`;
+  const caseRef = db.collection("cases").doc(caseId);
+  const caseSnap = await caseRef.get();
+  if (!caseSnap.exists) {
+    throw new HttpsError("not-found", "Case not found.");
+  }
+
+  await db.runTransaction(async (tx) => {
+    tx.update(caseRef, {
+      memberIds: FieldValue.arrayUnion(attorneyUid),
+      participants: FieldValue.arrayUnion(attorneyUid),
+    });
+    tx.set(
+      caseRef.collection("members").doc(attorneyUid),
+      {
+        userId: attorneyUid,
+        joinedAt: FieldValue.serverTimestamp(),
+        role: "attorney",
+      },
+      { merge: true }
+    );
+    tx.set(
+      db.collection("caseMembers").doc(`${caseId}_${attorneyUid}`),
+      {
+        caseId,
+        userId: attorneyUid,
+        role: "attorney",
+        permissions: { read: true, comment: true, export: true, write: false },
+        grantedPermissions: DEFAULT_ATTORNEY_PERMISSIONS,
+        invitationId,
+        linkedAt: FieldValue.serverTimestamp(),
+        linkedByUserId: adminUid,
+        linkSource: "admin_link",
+      },
+      { merge: true }
+    );
+    tx.set(
+      db.collection("users").doc(attorneyUid).collection("cases").doc(caseId),
+      {
+        caseId,
+        role: "attorney",
+        status: "active",
+        accessStatus: "active",
+        linkedAt: FieldValue.serverTimestamp(),
+        invitationId,
+        grantedPermissions: DEFAULT_ATTORNEY_PERMISSIONS,
+        clientUserId,
+        linkSource: "admin_link",
+      },
+      { merge: true }
+    );
+    tx.set(
+      db.collection("attorneyAccess").doc(accessId),
+      {
+        attorneyAccessId: accessId,
+        attorneyUserId: attorneyUid,
+        legalStaffUserIds: [],
+        clientUserId,
+        familyId: caseId,
+        accessStatus: "active",
+        grantedPermissions: DEFAULT_ATTORNEY_PERMISSIONS,
+        allowedChildIds: [],
+        allowedDateRange: null,
+        invitedByUserId: adminUid,
+        invitationId,
+        consentVersion: "admin_assist_v1",
+        consentGrantedAt: FieldValue.serverTimestamp(),
+        consentRevokedAt: null,
+        expiresAt: null,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        schemaVersion: 1,
+      },
+      { merge: true }
+    );
+  });
+
+  await writeAdminAudit(adminUid, "link_attorney_case", attorneyUid, {
+    caseId,
+    parentUid: clientUserId,
+    note: note || null,
+  });
+
+  return { ok: true, caseId, attorneyUid, clientUserId, accessId };
+});
+
+/** Admin revokes attorney access to a case immediately. */
+export const adminUnlinkAttorneyFromCase = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const attorneyUid = trimQuery(request.data?.attorneyUid, 128);
+  const caseId = trimQuery(request.data?.caseId, 128);
+  const note = trimQuery(request.data?.note, 500);
+
+  if (!attorneyUid || !caseId) {
+    throw new HttpsError("invalid-argument", "attorneyUid and caseId are required.");
+  }
+
+  const accessId = `${attorneyUid}_${caseId}`;
+  const caseRef = db.collection("cases").doc(caseId);
+  const batch = db.batch();
+
+  batch.set(
+    caseRef,
+    {
+      memberIds: FieldValue.arrayRemove(attorneyUid),
+      participants: FieldValue.arrayRemove(attorneyUid),
+    },
+    { merge: true }
+  );
+  batch.delete(caseRef.collection("members").doc(attorneyUid));
+  batch.delete(db.collection("caseMembers").doc(`${caseId}_${attorneyUid}`));
+  batch.delete(db.collection("users").doc(attorneyUid).collection("cases").doc(caseId));
+  batch.set(
+    db.collection("attorneyAccess").doc(accessId),
+    {
+      accessStatus: "revoked",
+      consentRevokedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      revokedByUserId: adminUid,
+      revokeNote: note || null,
+    },
+    { merge: true }
+  );
+
+  await batch.commit();
+
+  await writeAdminAudit(adminUid, "unlink_attorney_case", attorneyUid, {
+    caseId,
+    note: note || null,
+  });
+
+  await db.collection("auditEvents").add({
+    event: "attorney_access_revoked",
+    actorUserId: adminUid,
+    attorneyUserId: attorneyUid,
+    familyId: caseId,
+    note: note || null,
+    createdAt: FieldValue.serverTimestamp(),
+    schemaVersion: 1,
+  });
+
+  return { ok: true, caseId, attorneyUid };
+});
+
+/** Ops: inspect FCM token registration for a user. */
+export const adminGetPushStatus = onCall(async (request) => {
+  requireAdminUid(request);
+  const targetUid = trimQuery(request.data?.uid, 128);
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "uid is required.");
+  }
+  const { data } = await loadUserOrThrow(targetUid);
+  const tokens = Array.isArray(data["fcmTokens"])
+    ? (data["fcmTokens"] as unknown[])
+        .map((t) => String(t ?? "").trim())
+        .filter((t) => t.length > 10)
+    : [];
+  return {
+    uid: targetUid,
+    tokenCount: tokens.length,
+    tokenPreviews: tokens.map((t) => `${t.slice(0, 8)}…${t.slice(-4)}`),
+    fcmPlatform: data["fcmPlatform"] ?? null,
+    fcmTokenUpdatedAt: data["fcmTokenUpdatedAt"] ?? null,
+  };
+});
+
+/** Ops: send a test phone notification to a user's registered devices. */
+export const adminSendTestPush = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const targetUid = trimQuery(request.data?.uid, 128);
+  const title = trimQuery(request.data?.title, 80) || "ParentLedger";
+  const body =
+    trimQuery(request.data?.body, 200) ||
+    "Test notification from ParentLedger Admin.";
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "uid is required.");
+  }
+  await loadUserOrThrow(targetUid);
+  const { sendPushToUsers } = await import("./fcm_push");
+  const result = await sendPushToUsers([targetUid], {
+    title,
+    body,
+    data: {
+      type: "admin_test",
+      notificationType: "admin_test",
+      caseId: "",
+    },
+  });
+  await writeAdminAudit(adminUid, "send_test_push", targetUid, {
+    title,
+    tokenCount: result.tokenCount,
+    successCount: result.successCount,
+  });
+  return {
+    ok: true,
+    ...result,
+    message:
+      result.tokenCount === 0
+        ? "No FCM tokens on this account — open the mobile app while signed in and allow notifications."
+        : `Sent to ${result.successCount}/${result.tokenCount} device token(s).`,
+  };
+});
+
+/** Inspect a household/case by ID for support. */
+export const adminGetCase = onCall(async (request) => {
+  requireAdminUid(request);
+  const caseId = trimQuery(request.data?.caseId, 128);
+  if (!caseId) {
+    throw new HttpsError("invalid-argument", "caseId is required.");
+  }
+  const caseSnap = await db.collection("cases").doc(caseId).get();
+  if (!caseSnap.exists) {
+    throw new HttpsError("not-found", "Case not found.");
+  }
+  const caseData = (caseSnap.data() ?? {}) as Record<string, unknown>;
+  const { coParents, attorneys } = await resolveCaseConnections("__admin__", caseId);
+  const memberIds = [
+    ...new Set([
+      ...((caseData["memberIds"] as string[] | undefined) ?? []),
+      ...((caseData["participants"] as string[] | undefined) ?? []),
+      ...((caseData["parents"] as string[] | undefined) ?? []),
+      ...coParents.map((p) => String(p["uid"] ?? "")),
+      ...attorneys.map((p) => String(p["uid"] ?? "")),
+    ].filter(Boolean)),
+  ];
+
+  let expenseCount = 0;
+  let messageCount = 0;
+  try {
+    expenseCount = (
+      await db.collection("cases").doc(caseId).collection("expenses").count().get()
+    ).data().count;
+  } catch (_) {
+    expenseCount = 0;
+  }
+  try {
+    messageCount = (
+      await db
+        .collection("cases")
+        .doc(caseId)
+        .collection("conversations")
+        .doc("general")
+        .collection("messages")
+        .count()
+        .get()
+    ).data().count;
+  } catch (_) {
+    messageCount = 0;
+  }
+
+  return {
+    caseId,
+    case: {
+      ownerId: caseData["ownerId"] ?? null,
+      status: caseData["status"] ?? null,
+      deletedAt: caseData["deletedAt"] ?? null,
+      deletedBy: caseData["deletedBy"] ?? null,
+      createdAt: caseData["createdAt"] ?? null,
+      memberIds,
+      memberCount: memberIds.length,
+    },
+    coParents,
+    attorneys,
+    stats: {
+      expenseCount,
+      messageCountApprox: messageCount,
+    },
+  };
+});
+
+/** Soft-archive a case from admin support. */
+export const adminSoftDeleteCase = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const caseId = trimQuery(request.data?.caseId, 128);
+  const note = trimQuery(request.data?.note, 500);
+  if (!caseId) {
+    throw new HttpsError("invalid-argument", "caseId is required.");
+  }
+  const caseRef = db.collection("cases").doc(caseId);
+  const caseSnap = await caseRef.get();
+  if (!caseSnap.exists) {
+    throw new HttpsError("not-found", "Case not found.");
+  }
+  await caseRef.set(
+    {
+      deletedAt: FieldValue.serverTimestamp(),
+      deletedBy: adminUid,
+      status: "archived",
+      adminArchiveNote: note || null,
+    },
+    { merge: true }
+  );
+  await writeAdminAudit(adminUid, "soft_delete_case", caseId, { note: note || null });
+  return { ok: true, caseId };
+});
+
+/** Stripe Connect payment account for a user (read-only ops view). */
+export const adminGetPaymentAccount = onCall(async (request) => {
+  requireAdminUid(request);
+  const targetUid = trimQuery(request.data?.uid, 128);
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "uid is required.");
+  }
+  await loadUserOrThrow(targetUid);
+  const snap = await db.collection("paymentAccounts").doc(targetUid).get();
+  if (!snap.exists) {
+    return { uid: targetUid, exists: false, account: null };
+  }
+  const d = (snap.data() ?? {}) as Record<string, unknown>;
+  return {
+    uid: targetUid,
+    exists: true,
+    account: {
+      provider: d["provider"] ?? "stripe",
+      providerAccountId: d["providerAccountId"] ?? null,
+      status: d["status"] ?? null,
+      chargesEnabled: d["chargesEnabled"] ?? null,
+      payoutsEnabled: d["payoutsEnabled"] ?? null,
+      detailsSubmitted: d["detailsSubmitted"] ?? null,
+      updatedAt: d["updatedAt"] ?? null,
+      createdAt: d["createdAt"] ?? null,
+    },
+  };
+});
+
+/** Support inbox from emailLogs (sendSupportEmail writes). */
+export const adminListSupportEmails = onCall(async (request) => {
+  requireAdminUid(request);
+  const limitRaw = Number(request.data?.limit ?? 50);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(Math.max(Math.floor(limitRaw), 1), 100)
+    : 50;
+  const snap = await db
+    .collection("emailLogs")
+    .orderBy("timestamp", "desc")
+    .limit(200)
+    .get();
+  const items = snap.docs
+    .map((doc) => {
+      const d = doc.data() as Record<string, unknown>;
+      return {
+        id: doc.id,
+        uid: d["uid"] ?? null,
+        supportIssue: d["supportIssue"] ?? null,
+        requesterEmail: d["requesterEmail"] ?? null,
+        hasMessage: d["hasMessage"] ?? false,
+        timestamp: d["timestamp"] ?? null,
+        subject: d["subject"] ?? null,
+      };
+    })
+    .filter((row) => row.supportIssue != null && String(row.supportIssue).length > 0)
+    .slice(0, limit);
+  return { items };
+});
+
+/** Admin revoke pending co-parent invite by document id. */
+export const adminRevokeCoparentInvite = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const inviteId = trimQuery(request.data?.inviteId, 200);
+  if (!inviteId) {
+    throw new HttpsError("invalid-argument", "inviteId is required.");
+  }
+  const ref = db.collection("coparentInvites").doc(inviteId);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    // Also try caseInvites
+    const caseRef = db.collection("caseInvites").doc(inviteId);
+    const caseSnap = await caseRef.get();
+    if (!caseSnap.exists) {
+      throw new HttpsError("not-found", "Invite not found.");
+    }
+    const status = String(caseSnap.data()?.["status"] ?? "");
+    if (status !== "pending") {
+      throw new HttpsError("failed-precondition", "Only pending invites can be revoked.");
+    }
+    await caseRef.set(
+      {
+        status: "revoked",
+        revokedAt: FieldValue.serverTimestamp(),
+        revokedByUid: adminUid,
+        revokedByAdmin: true,
+      },
+      { merge: true }
+    );
+    await writeAdminAudit(adminUid, "revoke_case_invite", inviteId, {});
+    return { ok: true, type: "caseInvite", inviteId };
+  }
+  const status = String(snap.data()?.["status"] ?? "");
+  if (status !== "pending") {
+    throw new HttpsError("failed-precondition", "Only pending invites can be revoked.");
+  }
+  await ref.set(
+    {
+      status: "revoked",
+      recipientStatus: "revoked",
+      revokedAt: FieldValue.serverTimestamp(),
+      revokedByUid: adminUid,
+      revokedByAdmin: true,
+    },
+    { merge: true }
+  );
+  await db.collection("invites").doc(inviteId).set(
+    {
+      status: "revoked",
+      recipientStatus: "revoked",
+      revokedAt: FieldValue.serverTimestamp(),
+      revokedByUid: adminUid,
+    },
+    { merge: true }
+  );
+  await writeAdminAudit(adminUid, "revoke_coparent_invite", inviteId, {});
+  return { ok: true, type: "coparentInvite", inviteId };
+});
+
+/** Admin cancel pending attorney client invitation. */
+export const adminCancelAttorneyClientInvitation = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const invitationId = trimQuery(request.data?.invitationId, 128);
+  if (!invitationId) {
+    throw new HttpsError("invalid-argument", "invitationId is required.");
+  }
+  const inviteRef = db.collection("attorneyClientInvitations").doc(invitationId);
+  const snap = await inviteRef.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Invitation not found.");
+  }
+  const data = (snap.data() ?? {}) as Record<string, unknown>;
+  if (String(data["accessStatus"] ?? "") !== "pendingClientApproval") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Only pending invitations can be canceled."
+    );
+  }
+  await inviteRef.set(
+    {
+      accessStatus: "revoked",
+      updatedAt: FieldValue.serverTimestamp(),
+      consentRevokedAt: FieldValue.serverTimestamp(),
+      revokedByAdmin: adminUid,
+    },
+    { merge: true }
+  );
+  await writeAdminAudit(adminUid, "cancel_attorney_client_invitation", invitationId, {
+    attorneyUserId: data["attorneyUserId"] ?? null,
+  });
+  return { ok: true, invitationId };
+});
+
+/** Clear all FCM tokens on a user (stuck push / account takeover support). */
+export const adminClearFcmTokens = onCall(async (request) => {
+  const adminUid = requireAdminUid(request);
+  const targetUid = trimQuery(request.data?.uid, 128);
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "uid is required.");
+  }
+  await loadUserOrThrow(targetUid);
+  await db.collection("users").doc(targetUid).set(
+    {
+      fcmTokens: [],
+      fcmTokenUpdatedAt: FieldValue.serverTimestamp(),
+      fcmTokensClearedByAdmin: adminUid,
+    },
+    { merge: true }
+  );
+  await writeAdminAudit(adminUid, "clear_fcm_tokens", targetUid, {});
+  return { ok: true, uid: targetUid };
+});
+
+/** Parents stuck in RevenueCat billing_issue for support triage. */
+export const adminListBillingIssues = onCall(async (request) => {
+  requireAdminUid(request);
+  const limitRaw = Number(request.data?.limit ?? 40);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(Math.max(Math.floor(limitRaw), 1), 80)
+    : 40;
+  const snap = await db
+    .collection("users")
+    .where("subscriptionStatus", "==", "billing_issue")
+    .limit(limit)
+    .get();
+  const items = snap.docs.map((doc) => {
+    const d = (doc.data() ?? {}) as Record<string, unknown>;
+    return {
+      uid: doc.id,
+      email: d["email"] ?? null,
+      phone: d["phone"] ?? d["phoneNumber"] ?? null,
+      firstName: d["firstName"] ?? null,
+      lastName: d["lastName"] ?? null,
+      subscriptionTier: d["subscriptionTier"] ?? null,
+      subscriptionStatus: d["subscriptionStatus"] ?? null,
+      rcLastEventType: d["rcLastEventType"] ?? null,
+      rcLastEventId: d["rcLastEventId"] ?? null,
+      premiumExpiresAt: d["premiumExpiresAt"] ?? null,
+    };
+  });
+  return { items };
 });

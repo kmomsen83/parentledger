@@ -11,10 +11,27 @@ class AppCheckBootstrap {
 
   static bool _activated = false;
 
+  /// Debug escape hatch: `--dart-define=SKIP_APP_CHECK=true`
+  /// Only honored in debug/profile builds — never in release.
+  static const bool _skipAppCheck = bool.fromEnvironment(
+    'SKIP_APP_CHECK',
+    defaultValue: false,
+  );
+
   /// Debug: use console-registered debug tokens. Release: Play Integrity + App Attest
   /// with Device Check fallback (iOS).
   static Future<void> activateIfNeeded() async {
     if (_activated) {
+      return;
+    }
+    if (_skipAppCheck && !kReleaseMode) {
+      _activated = true;
+      if (kDebugMode) {
+        debugPrint(
+          'App Check: SKIPPED via SKIP_APP_CHECK=true (debug only). '
+          'If Firestore/Functions enforce App Check, requests may fail.',
+        );
+      }
       return;
     }
     try {
@@ -52,11 +69,21 @@ class AppCheckBootstrap {
       );
       if (kDebugMode) {
         debugPrint(
-          'App Check: debug providers in debug builds. For release, use Play '
-          'Integrity / App Attest; register devices in Firebase Console if needed.',
+          'App Check: debug providers in debug builds. Register the debug '
+          'token in Firebase Console → App Check → Manage debug tokens. '
+          'Hot-restart spam causes "Too many attempts" — force-stop and wait '
+          '~15 min, or relaunch with --dart-define=SKIP_APP_CHECK=true.',
         );
       }
     } catch (e, st) {
+      final msg = e.toString();
+      if (msg.contains('Too many attempts')) {
+        // Stop the native SDK from hammering token refresh while throttled.
+        try {
+          await FirebaseAppCheck.instance.setTokenAutoRefreshEnabled(false);
+        } catch (_) {}
+        _activated = true;
+      }
       MessagingFlowTelemetry.event(
         'app_check_activation_failed',
         context: {
@@ -67,8 +94,10 @@ class AppCheckBootstrap {
       if (kDebugMode) {
         debugPrint(
           'Firebase App Check activation failed: $e\n'
-          'Hot-restart can trigger "Too many attempts" — wait and retry, or '
-          'temporarily relax App Check enforcement in the Firebase Console.\n$st',
+          'Hot-restart can trigger "Too many attempts" — force-stop the app, '
+          'wait ~15 minutes, then cold-start. Or use:\n'
+          '  flutter run --dart-define=SKIP_APP_CHECK=true\n'
+          'Or temporarily set App Check to Monitor (not Enforce) in Console.\n$st',
         );
       }
     }

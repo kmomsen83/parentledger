@@ -318,21 +318,30 @@ class LegalExportService {
   // ---------------------------------------------------------------------------
 
   ExportEntry _exportEntryForCaseEvent(CaseEvent event) {
+    final typeLower = event.type.trim().toLowerCase();
+    final isInvite = typeLower.startsWith('invite');
+
     if (event.title.isNotEmpty || event.description.isNotEmpty) {
       final metaBits = <String>[];
-      final flag = event.metadata['legalFlag']?.toString();
-      if (flag != null && flag.isNotEmpty) metaBits.add('Flag: $flag');
-      if (event.isExpenseLike) {
-        final amount = _readAmount(event.metadata['amount']);
-        final st = event.metadata['status']?.toString();
-        if (st != null && st.isNotEmpty) metaBits.add('Status: $st');
-        if (amount > 0) metaBits.add('\$${amount.toStringAsFixed(2)}');
+      if (!isInvite) {
+        final flag = event.metadata['legalFlag']?.toString();
+        if (flag != null && flag.isNotEmpty) metaBits.add('Flag: $flag');
+        if (event.isExpenseLike) {
+          final amount = _readAmount(event.metadata['amount']);
+          final st = event.metadata['status']?.toString();
+          if (st != null && st.isNotEmpty) metaBits.add('Status: $st');
+          if (amount > 0) metaBits.add('\$${amount.toStringAsFixed(2)}');
+        }
       }
+      final desc = event.description.trim().isNotEmpty
+          ? event.description.trim()
+          : (isInvite
+              ? 'Co-parent invitation activity recorded.'
+              : 'Event recorded in the case history.');
       return ExportEntry(
         timestamp: event.createdAt,
-        title: event.title.isNotEmpty ? event.title : event.type,
-        description:
-            event.description.isNotEmpty ? event.description : event.metadata.toString(),
+        title: event.title.isNotEmpty ? event.title : _humanType(event.type),
+        description: desc,
         metadata: metaBits.isEmpty ? null : metaBits.join(' · '),
       );
     }
@@ -378,9 +387,31 @@ class LegalExportService {
       default:
         return ExportEntry(
           timestamp: event.timestamp,
-          title: event.type.isEmpty ? 'Event' : event.type,
-          description: event.metadata.toString(),
+          title: _humanType(event.type),
+          description: isInvite
+              ? 'Co-parent invitation activity recorded.'
+              : 'Event recorded in the case history.',
         );
+    }
+  }
+
+  String _humanType(String raw) {
+    final t = raw.trim().toLowerCase();
+    switch (t) {
+      case 'invite_sent':
+        return 'Co-parent invitation sent';
+      case 'invite_accepted':
+        return 'Co-parent invitation accepted';
+      case 'invite_declined':
+        return 'Co-parent invitation declined';
+      default:
+        if (raw.isEmpty) return 'Event';
+        return raw
+            .replaceAll('_', ' ')
+            .split(' ')
+            .where((p) => p.isNotEmpty)
+            .map((p) => '${p[0].toUpperCase()}${p.substring(1).toLowerCase()}')
+            .join(' ');
     }
   }
 
@@ -402,7 +433,9 @@ class LegalExportService {
           (e) => ExportEntry(
             timestamp: e.createdAt,
             title: e.title.isNotEmpty ? e.title : e.type,
-            description: e.description.isNotEmpty ? e.description : e.metadata.toString(),
+            description: e.description.isNotEmpty
+                ? e.description
+                : 'Flagged activity recorded in the case history.',
             metadata: e.actorName.isNotEmpty ? 'Actor: ${e.actorName}' : null,
           ),
         )

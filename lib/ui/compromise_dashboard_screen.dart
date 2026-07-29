@@ -145,7 +145,7 @@ class CompromiseDashboardScreen extends StatelessWidget {
           _moduleCard(
             context,
             icon: Icons.psychology_alt_rounded,
-            title: 'AI Fairness Engine',
+            title: 'Ryno Fairness Engine',
             subtitle: 'See balanced language and proposal framing suggestions.',
             accent: PLDesign.ai,
             onTap: () => Navigator.push(
