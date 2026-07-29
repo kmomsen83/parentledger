@@ -1,0 +1,5 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"
+#include "Generated.xcconfig"
+// Restrict this key in Google Cloud Console to iOS apps + Maps/Places APIs only
+// (bundle id com.parentledger.app). Prefer rotating if the key was ever unrestricted.
+GOOGLE_MAPS_API_KEY=AIzaSyCpl7vDdAwrJMT7cRY9ccHH1xzl0uCeI9k

@@ -104,7 +104,6 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
-		<string>fetch</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>ParentLedger uses the microphone only when you tap the voice button to dictate notes for an exchange or summary.</string>

@@ -37,6 +37,23 @@ post_install do |installer|
 
     target.build_configurations.each do |config|
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+
+      # permission_handler compiles permission APIs behind macros; enable only
+      # the ones ParentLedger declares in Info.plist / actually requests.
+      definitions = config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] || ['$(inherited)']
+      definitions = [definitions] unless definitions.is_a?(Array)
+      %w[
+        PERMISSION_CAMERA=1
+        PERMISSION_PHOTOS=1
+        PERMISSION_MICROPHONE=1
+        PERMISSION_SPEECH_RECOGNIZER=1
+        PERMISSION_LOCATION=1
+        PERMISSION_CONTACTS=1
+        PERMISSION_NOTIFICATIONS=1
+      ].each do |flag|
+        definitions << flag unless definitions.include?(flag)
+      end
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = definitions
     end
   end
 end

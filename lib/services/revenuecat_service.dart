@@ -11,19 +11,12 @@ import 'crashlytics_service.dart';
 class RevenueCatService {
   RevenueCatService._();
 
-  /// Default **public** SDK key (Google Play). Override for App Store / CI:
-  /// `--dart-define=REVENUECAT_PUBLIC_API_KEY=appl_xxx` (iOS) or `test_xxx`.
+  /// Default **public** SDK keys (safe in the client). Override via
+  /// `--dart-define=REVENUECAT_PUBLIC_API_KEY=...` for CI / test keys.
   static const String _defaultGooglePublicApiKey =
       'goog_KhrJyrBVPbCrGjSRqdJSGBuXSvR';
-
-  /// Marker thrown to surface misconfigured iOS builds early (paywall + restore
-  /// would otherwise silently fail with empty offerings on the App Store).
-  /// Caught by [_configureOnce] / [ensureConfigured] so the rest of the app
-  /// continues to load (the paywall UI shows the store-unavailable state).
-  static const String _missingIosApiKeyMessage =
-      'REVENUECAT_PUBLIC_API_KEY (appl_...) must be passed via '
-      '--dart-define for iOS builds. Falling back to the Play SDK key would '
-      'misconfigure StoreKit and break purchases on iOS.';
+  static const String _defaultApplePublicApiKey =
+      'appl_BgtgRoGLqAHSswrlQswFgKdzrUY';
 
   static String get apiKey {
     const k = String.fromEnvironment('REVENUECAT_PUBLIC_API_KEY');
@@ -31,14 +24,20 @@ class RevenueCatService {
       return k;
     }
     if (isIOSPlatform) {
-      throw StateError(_missingIosApiKeyMessage);
+      return _defaultApplePublicApiKey;
     }
     return _defaultGooglePublicApiKey;
   }
 
   static const String proEntitlementId = 'ParentLedger Pro';
+
+  /// Play Billing product IDs.
   static const String yearlyProductId = 'parentledger_yearly';
   static const String monthlyProductId = 'parentledger_monthly';
+
+  /// App Store product IDs (RevenueCat iOS app).
+  static const String yearlyProductIdIos = 'com.parentledger.yearly';
+  static const String monthlyProductIdIos = 'com.parentledger.monthly';
 
   static bool _configured = false;
   static Future<void>? _configureFuture;
@@ -293,10 +292,10 @@ class RevenueCatService {
 
     for (final pkg in current.availablePackages) {
       final id = pkg.storeProduct.identifier;
-      if (id == monthlyProductId) {
+      if (id == monthlyProductId || id == monthlyProductIdIos) {
         monthly = pkg;
       }
-      if (id == yearlyProductId) {
+      if (id == yearlyProductId || id == yearlyProductIdIos) {
         yearly = pkg;
       }
     }

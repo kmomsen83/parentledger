@@ -43,7 +43,8 @@ class InviteDynamicLinkBuilder {
         },
         'iosInfo': <String, dynamic>{
           'iosBundleId': InviteLinksConfig.iosBundleId,
-          'iosAppStoreId': InviteLinksConfig.iosAppStoreId,
+          if (InviteLinksConfig.hasIosAppStoreId)
+            'iosAppStoreId': InviteLinksConfig.iosAppStoreId.trim(),
         },
       },
       'suffix': <String, String>{

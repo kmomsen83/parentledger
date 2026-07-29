@@ -259,6 +259,7 @@ export const revenueCatWebhook = onRequest(
     region: "us-central1",
     cors: false,
     invoker: "public",
+    secrets: ["REVENUECAT_WEBHOOK_BEARER"],
   },
   async (req, res) => {
     if (req.method !== "POST") {
@@ -266,12 +267,12 @@ export const revenueCatWebhook = onRequest(
       return;
     }
 
-    const expectedSecret =
-      process.env.REVENUECAT_WEBHOOK_BEARER?.trim() ?? "parentledger_super_secret_2026";
+    const expectedSecret = process.env.REVENUECAT_WEBHOOK_BEARER?.trim() ?? "";
     const token = getBearerToken(req.get("authorization"));
-    if (!token || token !== expectedSecret) {
+    if (!expectedSecret || !token || token !== expectedSecret) {
       rcLog("warn", "unauthorized webhook attempt", {
         hasAuthHeader: Boolean(req.get("authorization")),
+        secretConfigured: Boolean(expectedSecret),
       });
       res.status(401).json({ error: "unauthorized" });
       return;

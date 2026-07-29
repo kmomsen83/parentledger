@@ -54,7 +54,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyAESmwjdXKylNG2ky7xvVjnE1HftHJjAkY',
-    appId: '1:884928621500:ios:9b02aca989a6d76b5899b9',
+    appId: '1:884928621500:ios:18f74f63cd610bef5899b9',
     messagingSenderId: '884928621500',
     projectId: 'parentledger-prod',
     databaseURL: 'https://parentledger-prod-default-rtdb.firebaseio.com',
